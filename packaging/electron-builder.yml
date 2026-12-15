@@ -13,6 +13,7 @@ extraResources:
       - "**/*.mjs"
       - "items.json"
 win:
+  icon: packaging/icon.png
   target:
     - nsis
     - portable
