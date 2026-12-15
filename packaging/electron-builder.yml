@@ -1,11 +1,17 @@
 appId: local.abtrading.manager
-productName: AB Trading Manager
+productName: AB Arena Bot
 directories:
   output: packaging/releases
 files:
   - package.json
   - dist/**/*
   - packaging/electron/main.cjs
+extraResources:
+  - from: bot
+    to: bot
+    filter:
+      - "**/*.mjs"
+      - "items.json"
 win:
   target:
     - nsis

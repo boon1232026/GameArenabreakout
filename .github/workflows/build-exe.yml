@@ -1,0 +1,31 @@
+name: Build Windows exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: node scripts/build.mjs
+
+      - name: Build NSIS installer + portable exe
+        run: npx electron-builder --win --config packaging/electron-builder.yml --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AB-Arena-Bot-win
+          path: |
+            packaging/releases/*.exe
+          if-no-files-found: error
