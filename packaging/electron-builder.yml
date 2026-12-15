@@ -1,0 +1,16 @@
+appId: local.abtrading.manager
+productName: AB Trading Manager
+directories:
+  output: packaging/releases
+files:
+  - package.json
+  - dist/**/*
+  - packaging/electron/main.cjs
+win:
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+asar: true

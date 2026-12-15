@@ -1,0 +1,18 @@
+# Arena Breakout bot — notes for agents
+
+- Not a git repo. After editing run `node --check bot/arena.mjs`, then restart the dashboard:
+  `pkill -f bot/dashboard.mjs; nohup node bot/dashboard.mjs > /tmp/dash.log 2>&1 &` (http://localhost:8780).
+- Decode a PCAPdroid capture in time order: `node bot/_tl.mjs <pcap> [--full=msgHex,..] [--dump=serial,..] [--max=N]`
+  (scripts that import `./wire.mjs` must live in `bot/`).
+- Reference capture for the contact barter flow: `~/Downloads/PCAPdroid_15_ธ.ค._12_38_11.pcap`.
+
+## Protocol facts proven from pcaps
+- Contact (สายข่าว) id 3 = ดิค วินสัน (barter shop). `0x80000d3` CONTACT_DETAIL is the real buy/exchange command, never a "detail" query.
+- `0x8f40111` quote (multi-item order book incl. durability), `0x8f40112` quick-buy materials: the client must send the
+  grid position of every unit; items land in the stash immediately.
+- Stash grid is 8 columns wide; INV_PUSH `f27.f5` = total cells. The server only reports item anchors, not sizes —
+  free space is computed conservatively in `bot/stash.mjs`.
+- Stash full: mail claim returns no items + push `0x8100004 {f1:70}`; exchange returns `-80061`.
+- NPC sell = `0x80000d4` by instId with `f2:2`. `0x8f40bb1` is a ping report, not a sale.
+- Market listing fee (`f8`) is based on npc table `f5` (base); order-book tick = ceil(base/50). See `listingFee` in `bot/arena.mjs`;
+  the formula for price > base is a fit, so the sell code retries nearby values on `-80001`.

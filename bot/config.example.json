@@ -1,0 +1,49 @@
+{
+  "adbPath": "../tools/platform-tools/adb",
+  "deviceSerial": "",
+  "deviceHost": "",
+  "gamePackage": "com.proximabeta.mf.uamo",
+  "pollIntervalMs": 2500,
+  "bootTimeoutMs": 120000,
+  "loginTimeoutMs": 180000,
+  "credentials": {
+    "method": "google",
+    "account": "",
+    "email": "",
+    "password": ""
+  },
+  "ui": {
+    "loginIndicators": [
+      "log in",
+      "login",
+      "sign in",
+      "เข้าสู่ระบบ",
+      "ล็อกอิน",
+      "facebook",
+      "google",
+      "guest",
+      "level infinite pass"
+    ],
+    "loggedInIndicators": [
+      "lobby",
+      "character",
+      "inventory",
+      "storage",
+      "market",
+      "enter game",
+      "tap to start",
+      "start game",
+      "เริ่มเกม",
+      "แตะเพื่อเริ่ม"
+    ],
+    "methodButtons": {
+      "google": ["google", "sign in with google"],
+      "facebook": ["facebook"],
+      "guest": ["guest", "play as guest"],
+      "email": ["email", "level infinite pass", "other", "more"]
+    },
+    "accountChooserHints": ["choose an account", "เลือกบัญชี", "add account"],
+    "confirmTexts": ["confirm", "ok", "allow", "accept", "agree", "continue", "ยืนยัน", "ตกลง", "อนุญาต", "ดำเนินการต่อ"]
+  },
+  "fallbackTaps": []
+}

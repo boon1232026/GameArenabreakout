@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_overlay"
+    android:padding="14dp"
+    android:elevation="10dp">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="10dp">
+
+        <View
+            android:layout_width="9dp" android:layout_height="9dp"
+            android:background="@drawable/dot_on" />
+        <TextView
+            android:id="@+id/overlay_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="9dp"
+            android:text="AB Bot พร้อม"
+            android:textColor="#F2F5F9"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/overlay_start"
+            android:layout_width="96dp"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:text="LOGIN"
+            android:textColor="#FF0B0E14"
+            android:textStyle="bold"
+            android:textSize="13sp"
+            android:background="@drawable/bg_button_primary" />
+
+        <Button
+            android:id="@+id/overlay_stop"
+            android:layout_width="96dp"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="10dp"
+            android:text="STOP"
+            android:textColor="#F2F5F9"
+            android:textSize="13sp"
+            android:background="@drawable/bg_button_step" />
+    </LinearLayout>
+</LinearLayout>

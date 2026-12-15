@@ -1,0 +1,38 @@
+{
+  "phoneHost": "192.168.43.1:8765",
+  "accountsFile": "accounts.local.json",
+  "progressFile": "farm-progress.json",
+  "defaultMethod": "email",
+  "enforceProfitCheck": true,
+  "buyRules": [
+    { "item": "ตัวอย่างชื่อ item", "maxBuy": 1500, "qty": 1 }
+  ],
+  "steps": {
+    "openMarket": [
+      { "wait": 3000 },
+      { "tap": [120, 1180] }
+    ],
+    "searchItem": [
+      { "tap": [360, 200] },
+      { "text": "{item}" },
+      { "wait": 1500 },
+      { "tap": [360, 400] }
+    ],
+    "buyAtPrice": [
+      { "tap": [600, 400] },
+      { "wait": 800 },
+      { "tap": [360, 1100] },
+      { "wait": 1200 }
+    ],
+    "logout": [
+      { "key": "back" },
+      { "wait": 800 },
+      { "tap": [660, 100] },
+      { "wait": 800 },
+      { "tap": [360, 900] }
+    ]
+  },
+  "priceRegion": [300, 380, 200, 40],
+  "loginIndicators": ["enter game", "tap to start", "lobby"],
+  "logoutIndicators": ["log in", "sign in", "เข้าสู่ระบบ"]
+}

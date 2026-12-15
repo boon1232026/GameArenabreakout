@@ -1,0 +1,19 @@
+{
+  "name": "AB Trading Manager",
+  "short_name": "AB Manager",
+  "description": "Local account queue, market analysis, inventory, and profit reporting manager",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#17111f",
+  "theme_color": "#8f62ae",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

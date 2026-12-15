@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Local cross-platform trading manager for account queues, manual approvals, market analysis, inventory, and reports">
+  <meta name="theme-color" content="#1a1324">
+  <title>AB Trading Manager</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div>
+        <span class="eyebrow">LOCAL OPERATIONS</span>
+        <h1>AB Trading Manager</h1>
+      </div>
+      <div class="header-actions">
+        <button class="ghost-button" id="export-data" type="button">Export JSON</button>
+        <label class="ghost-button file-label" for="import-data">Import JSON</label>
+        <input id="import-data" type="file" accept="application/json,.json" hidden>
+      </div>
+    </header>
+
+    <nav class="main-nav" aria-label="เมนูหลัก">
+      <button class="active" type="button" data-view="dashboard">Dashboard</button>
+      <button type="button" data-view="accounts">Accounts</button>
+      <button type="button" data-view="queue">Queue</button>
+      <button type="button" data-view="approvals">Approvals</button>
+      <button type="button" data-view="items">Items</button>
+      <button type="button" data-view="market">Market</button>
+      <button type="button" data-view="strategy">Strategy</button>
+      <button type="button" data-view="inventory">Inventory</button>
+      <button type="button" data-view="transactions">Transactions</button>
+      <button type="button" data-view="reports">Reports</button>
+      <button type="button" data-view="logs">Logs</button>
+    </nav>
+
+    <main>
+      <section class="view" id="view-dashboard">
+        <div class="metric-grid">
+          <article class="metric-card"><span>Accounts</span><strong id="metric-accounts">0</strong><small>บัญชีในรายการ</small></article>
+          <article class="metric-card"><span>Active</span><strong id="metric-active">0</strong><small>พร้อมใช้งาน</small></article>
+          <article class="metric-card"><span>Total Profit</span><strong id="metric-profit">0</strong><small>Koen ที่รับรู้แล้ว</small></article>
+          <article class="metric-card"><span>Pending</span><strong id="metric-pending">0</strong><small>งานรอดำเนินการ</small></article>
+        </div>
+        <section class="panel notice-panel">
+          <h2>Operational boundary</h2>
+          <p>โปรแกรมนี้จัดการข้อมูลและ workflow ในเครื่องเท่านั้น ไม่เก็บรหัสผ่าน ไม่ล็อกอิน production และไม่ส่งคำสั่งซื้อขายจริง การยืนยัน CAPTCHA หรือธุรกรรมต้องทำผ่านช่องทางทางการด้วยตนเอง</p>
+        </section>
+        <section class="panel">
+          <div class="section-head"><h2>Recent activity</h2><span id="dashboard-updated">—</span></div>
+          <div class="compact-log" id="dashboard-log"></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-accounts" hidden>
+        <section class="panel">
+          <div class="section-head"><div><h2>Account Manager</h2><p>นำเข้าเฉพาะชื่อ/อีเมลและ metadata เท่านั้น คอลัมน์ password, token หรือ secret จะถูกละเว้น</p></div><span id="account-count">0 accounts</span></div>
+          <div class="toolbar three">
+            <label class="primary-button file-label" for="account-file">Import CSV / XLSX</label>
+            <input id="account-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+            <button class="secondary-button" id="export-accounts" type="button">Export accounts CSV</button>
+          </div>
+          <form class="form-grid account-form" id="account-form">
+            <label>ชื่อหรืออีเมล<input id="account-alias" required maxlength="160" autocomplete="off" placeholder="alias@example.com"></label>
+            <label>กลุ่ม<input id="account-group" maxlength="80" autocomplete="off" placeholder="Team A"></label>
+            <label>หมายเหตุ<input id="account-note" maxlength="240" autocomplete="off" placeholder="ไม่ใส่รหัสผ่านหรือข้อมูลลับ"></label>
+            <button class="primary-button" type="submit">เพิ่มบัญชี</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="data-table accounts-table">
+            <div class="table-head"><span>Account</span><span>Group</span><span>Status</span><span>Note</span><span></span></div>
+            <div id="accounts-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-queue" hidden>
+        <section class="panel">
+          <div class="section-head"><div><h2>Account Queue</h2><p>คิวนี้ใช้จัดลำดับงาน manual review เท่านั้น ไม่มี network call หรือ auto login</p></div><span id="queue-count">0 jobs</span></div>
+          <div class="toolbar four">
+            <button class="primary-button" id="queue-all" type="button">เพิ่มบัญชีทั้งหมดเข้าคิว</button>
+            <button class="secondary-button" id="queue-next" type="button">เริ่มงานถัดไป</button>
+            <button class="secondary-button" id="queue-done" type="button">ปิดงานปัจจุบัน</button>
+            <button class="secondary-button" id="queue-clear" type="button">ล้างงานที่จบ</button>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="data-table queue-table">
+            <div class="table-head"><span>#</span><span>Account</span><span>Action</span><span>Status</span><span>Updated</span></div>
+            <div id="queue-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-approvals" hidden>
+        <section class="panel">
+          <div class="section-head"><div><h2>Manual Approvals</h2><p>บันทึกผลการยืนยันของผู้ใช้จากช่องทางทางการ ระบบไม่แสดงหรือแก้ CAPTCHA ให้</p></div><span id="approval-count">0 pending</span></div>
+          <div class="data-table approval-table">
+            <div class="table-head"><span>Account</span><span>Queue</span><span>Status</span><span>Created</span><span>Actions</span></div>
+            <div id="approvals-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-items" hidden>
+        <section class="panel">
+          <div class="section-head"><h2>Item Database</h2><span id="item-count">0 items</span></div>
+          <form class="form-grid item-form" id="item-form">
+            <label>ชื่อ item<input id="item-name" required maxlength="160" autocomplete="off" placeholder="Item name"></label>
+            <label>หมวด<input id="item-category" maxlength="80" autocomplete="off" placeholder="Weapon / Ammo / Gear"></label>
+            <label>ความหายาก<input id="item-rarity" maxlength="60" autocomplete="off" placeholder="Legendary"></label>
+            <label>Reference ID<input id="item-reference" maxlength="100" autocomplete="off" placeholder="internal id"></label>
+            <button class="primary-button" type="submit">เพิ่ม item</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="data-table item-table">
+            <div class="table-head"><span>Name</span><span>Category</span><span>Rarity</span><span>Reference</span><span></span></div>
+            <div id="items-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-market" hidden>
+        <section class="panel">
+          <div class="section-head"><div><h2>Market Analysis</h2><p>บันทึกราคาจากข้อมูลที่ผู้ใช้นำเข้าเองเพื่อวิเคราะห์ spread และแนวโน้ม</p></div><span id="market-count">0 snapshots</span></div>
+          <div class="toolbar two">
+            <label class="secondary-button file-label" for="market-file">Import market CSV</label>
+            <input id="market-file" type="file" accept=".csv,text/csv" hidden>
+            <select id="market-filter" aria-label="เลือก item สำหรับวิเคราะห์"></select>
+          </div>
+          <form class="form-grid market-form" id="market-form">
+            <label>Item<select id="market-item" required></select></label>
+            <label>Buy price<input id="market-buy" required inputmode="decimal" placeholder="0"></label>
+            <label>Sell price<input id="market-sell" required inputmode="decimal" placeholder="0"></label>
+            <label>Volume<input id="market-volume" inputmode="decimal" placeholder="0"></label>
+            <label>Source<input id="market-source" maxlength="80" autocomplete="off" placeholder="manual / export"></label>
+            <button class="primary-button" type="submit">บันทึก snapshot</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="metric-grid compact" id="market-metrics"></div>
+          <div class="data-table market-table">
+            <div class="table-head"><span>Item</span><span>Buy</span><span>Sell</span><span>Spread</span><span>Volume</span><span>Recorded</span></div>
+            <div id="market-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-strategy" hidden>
+        <section class="panel">
+          <div class="section-head"><h2>Buy / Sell Strategy</h2><span id="strategy-count">0 strategies</span></div>
+          <form class="form-grid strategy-form" id="strategy-form">
+            <label>ชื่อ strategy<input id="strategy-name" required maxlength="120" autocomplete="off" placeholder="Low buy / high sell"></label>
+            <label>Item<select id="strategy-item" required></select></label>
+            <label>Max buy<input id="strategy-max-buy" required inputmode="decimal" placeholder="0"></label>
+            <label>Min sell<input id="strategy-min-sell" required inputmode="decimal" placeholder="0"></label>
+            <label>Min profit<input id="strategy-min-profit" required inputmode="decimal" placeholder="0"></label>
+            <label>Fee %<input id="strategy-fee" inputmode="decimal" value="0"></label>
+            <label>Qty<input id="strategy-qty" inputmode="decimal" value="1"></label>
+            <button class="primary-button" type="submit">บันทึก strategy</button>
+          </form>
+          <div class="toolbar two"><button class="secondary-button" id="evaluate-strategies" type="button">ประเมินจาก market ล่าสุด</button></div>
+        </section>
+        <section class="panel"><div id="strategy-results"></div></section>
+      </section>
+
+      <section class="view" id="view-inventory" hidden>
+        <section class="panel">
+          <div class="section-head"><div><h2>Inventory</h2><p>คำนวณจาก transactions ที่บันทึกเอง ไม่ได้ดึงคลังจริงจากเกม</p></div><span id="inventory-count">0 items</span></div>
+          <div class="data-table inventory-table">
+            <div class="table-head"><span>Item</span><span>Quantity</span><span>Avg cost</span><span>Cost basis</span><span>Realized profit</span></div>
+            <div id="inventory-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-transactions" hidden>
+        <section class="panel">
+          <div class="section-head"><h2>Transaction History</h2><span id="transaction-count">0 records</span></div>
+          <form class="form-grid transaction-form" id="transaction-form">
+            <label>Type<select id="transaction-type"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+            <label>Item<select id="transaction-item" required></select></label>
+            <label>Quantity<input id="transaction-qty" required inputmode="decimal" value="1"></label>
+            <label>Unit price<input id="transaction-price" required inputmode="decimal" placeholder="0"></label>
+            <label>Fee<input id="transaction-fee" inputmode="decimal" value="0"></label>
+            <label>Note<input id="transaction-note" maxlength="240" autocomplete="off" placeholder="manual record"></label>
+            <button class="primary-button" type="submit">บันทึก transaction</button>
+          </form>
+        </section>
+        <section class="panel">
+          <div class="data-table transaction-table">
+            <div class="table-head"><span>Time</span><span>Type</span><span>Item</span><span>Qty</span><span>Price</span><span>Fee</span><span></span></div>
+            <div id="transactions-body"></div>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-reports" hidden>
+        <section class="panel">
+          <div class="section-head"><h2>Profit Reports</h2><button class="secondary-button" id="export-report" type="button">Export report CSV</button></div>
+          <div class="metric-grid compact" id="report-metrics"></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-logs" hidden>
+        <section class="panel">
+          <div class="section-head"><h2>System Logs</h2><button class="secondary-button" id="clear-logs" type="button">Clear logs</button></div>
+          <div class="log-list" id="logs-body"></div>
+        </section>
+      </section>
+    </main>
+
+    <footer><span class="status-dot"></span> LOCAL DATA · MANUAL WORKFLOW · NO LIVE TRADING</footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

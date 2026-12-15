@@ -1,0 +1,20 @@
+{
+  "name": "ab-trading-manager",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "packaging/electron/main.cjs",
+  "description": "Local cross-platform account queue, market analysis, inventory, and profit reporting manager",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs --root dist",
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/*.test.js",
+    "build": "npm run check && npm test && node scripts/build.mjs",
+    "bot": "node bot/login.mjs",
+    "farm": "node bot/farm.mjs"
+  }
+}

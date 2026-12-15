@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="login_methods">
+        <item>google</item>
+        <item>email</item>
+        <item>facebook</item>
+        <item>guest</item>
+    </string-array>
+</resources>

@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:background="#0B0E14">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingBottom="4dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="AB BOT"
+                    android:textColor="#FFF2F5F9"
+                    android:textSize="30sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.12" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Arena Breakout · auto-login &amp; farm"
+                    android:textColor="#8B94A3"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="v2 · WiFi"
+                android:textColor="#FFB020"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:background="@drawable/bg_pill"
+                android:padding="6dp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#1C2635"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="16dp" />
+
+        <!-- การ์ดสถานะ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginBottom="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="SYSTEM STATUS"
+                android:textColor="#8B94A3"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.12"
+                android:paddingBottom="12dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingBottom="10dp">
+                <View android:id="@+id/dot_accessibility"
+                    android:layout_width="10dp" android:layout_height="10dp"
+                    android:background="@drawable/dot_off" />
+                <TextView android:id="@+id/text_accessibility"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:paddingStart="12dp" android:text="Accessibility — ยังไม่เปิด"
+                    android:textColor="#F2F5F9" android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingBottom="10dp">
+                <View android:id="@+id/dot_overlay"
+                    android:layout_width="10dp" android:layout_height="10dp"
+                    android:background="@drawable/dot_off" />
+                <TextView android:id="@+id/text_overlay"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:paddingStart="12dp" android:text="Overlay — ยังไม่อนุญาต"
+                    android:textColor="#F2F5F9" android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+                <View android:id="@+id/dot_remote"
+                    android:layout_width="10dp" android:layout_height="10dp"
+                    android:background="@drawable/dot_off" />
+                <TextView android:id="@+id/text_remote"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:paddingStart="12dp" android:text="Remote — ปิดอยู่"
+                    android:textColor="#F2F5F9" android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- การ์ดบัญชี -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginBottom="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="ACCOUNTS"
+                    android:textColor="#8B94A3"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.12" />
+
+                <TextView
+                    android:id="@+id/text_queue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="คิว 0"
+                    android:textColor="#FFB020"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:background="@drawable/bg_pill"
+                    android:padding="5dp" />
+            </LinearLayout>
+
+            <Spinner
+                android:id="@+id/field_method"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:entries="@array/login_methods"
+                android:background="@drawable/bg_input"
+                android:layout_marginBottom="10dp" />
+
+            <EditText
+                android:id="@+id/field_account"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:hint="ชื่อบัญชีใน Google chooser (ถ้ามี)"
+                android:textColor="#F2F5F9"
+                android:textColorHint="#5A6577"
+                android:background="@drawable/bg_input"
+                android:paddingStart="14dp"
+                android:inputType="textEmailAddress"
+                android:layout_marginBottom="10dp" />
+
+            <EditText
+                android:id="@+id/field_email"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:hint="Email / ID"
+                android:textColor="#F2F5F9"
+                android:textColorHint="#5A6577"
+                android:background="@drawable/bg_input"
+                android:paddingStart="14dp"
+                android:inputType="textEmailAddress"
+                android:layout_marginBottom="10dp" />
+
+            <EditText
+                android:id="@+id/field_password"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:hint="Password"
+                android:textColor="#F2F5F9"
+                android:textColorHint="#5A6577"
+                android:background="@drawable/bg_input"
+                android:paddingStart="14dp"
+                android:inputType="textPassword"
+                android:layout_marginBottom="12dp" />
+
+            <Button
+                android:id="@+id/btn_save"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="บันทึก"
+                android:textColor="#FF0B0E14"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:background="@drawable/bg_button_primary" />
+
+            <Button
+                android:id="@+id/btn_import"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="10dp"
+                android:text="นำเข้าไฟล์บัญชี (.csv/.txt/.json)"
+                android:textColor="#F2F5F9"
+                android:background="@drawable/bg_button_step" />
+        </LinearLayout>
+
+        <!-- การ์ดขั้นตอน -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="SETUP STEPS"
+                android:textColor="#8B94A3"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.12"
+                android:paddingBottom="12dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="10dp">
+                <TextView
+                    android:layout_width="28dp" android:layout_height="28dp"
+                    android:gravity="center" android:text="1"
+                    android:textColor="#FFB020" android:textSize="13sp" android:textStyle="bold"
+                    android:background="@drawable/bg_badge_num" />
+                <Button
+                    android:id="@+id/btn_accessibility"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="12dp"
+                    android:text="เปิด Accessibility Service"
+                    android:textColor="#F2F5F9"
+                    android:background="@drawable/bg_button_step" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="10dp">
+                <TextView
+                    android:layout_width="28dp" android:layout_height="28dp"
+                    android:gravity="center" android:text="2"
+                    android:textColor="#FFB020" android:textSize="13sp" android:textStyle="bold"
+                    android:background="@drawable/bg_badge_num" />
+                <Button
+                    android:id="@+id/btn_overlay"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="12dp"
+                    android:text="อนุญาต Overlay"
+                    android:textColor="#F2F5F9"
+                    android:background="@drawable/bg_button_step" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="10dp">
+                <TextView
+                    android:layout_width="28dp" android:layout_height="28dp"
+                    android:gravity="center" android:text="3"
+                    android:textColor="#FFB020" android:textSize="13sp" android:textStyle="bold"
+                    android:background="@drawable/bg_badge_num" />
+                <Button
+                    android:id="@+id/btn_start_overlay"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="12dp"
+                    android:text="เปิด/ปิดปุ่มลอยครอบเกม"
+                    android:textColor="#F2F5F9"
+                    android:background="@drawable/bg_button_step" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+                <TextView
+                    android:layout_width="28dp" android:layout_height="28dp"
+                    android:gravity="center" android:text="4"
+                    android:textColor="#FFB020" android:textSize="13sp" android:textStyle="bold"
+                    android:background="@drawable/bg_badge_num" />
+                <Button
+                    android:id="@+id/btn_remote"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="12dp"
+                    android:text="เปิด/ปิด Remote (จับภาพ + WiFi)"
+                    android:textColor="#FF0B0E14"
+                    android:textStyle="bold"
+                    android:background="@drawable/bg_button_primary" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
