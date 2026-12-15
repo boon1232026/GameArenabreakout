@@ -1,6 +1,7 @@
 # Arena Breakout bot — notes for agents
 
-- Not a git repo. After editing run `node --check bot/arena.mjs`, then restart the dashboard:
+- Git repo → github.com/boon1232026/GameArenabreakout. Push to main triggers CI build (Windows + mac) → release `latest`.
+- After editing run `node --check bot/arena.mjs`, then restart the dashboard:
   `pkill -f bot/dashboard.mjs; nohup node bot/dashboard.mjs > /tmp/dash.log 2>&1 &` (http://localhost:8780).
 - Decode a PCAPdroid capture in time order: `node bot/_tl.mjs <pcap> [--full=msgHex,..] [--dump=serial,..] [--max=N]`
   (scripts that import `./wire.mjs` must live in `bot/`).

@@ -17,6 +17,12 @@ win:
   target:
     - nsis
     - portable
+mac:
+  icon: packaging/icon.png
+  category: public.app-category.utilities
+  target:
+    - dmg
+    - zip
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

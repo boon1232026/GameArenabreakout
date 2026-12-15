@@ -1453,9 +1453,10 @@ export class ArenaClient {
             const failed = [];
             for (const g of groups) {
               const n = g.reduce((s, i) => s + i.count, 0);
+              const costN = Math.round(cost * n / total);
               const sold = noMktIds.has(item)
-                ? await sellViaNpc(g, item, Math.round(cost * n / total))
-                : await sellOnMarket(g, item, dur, Math.round(cost * n / total));
+                ? await sellViaNpc(g, item, costN)
+                : (await sellOnMarket(g, item, dur, costN)) || (noMktIds.has(item) && await sellViaNpc(g, item, costN));
               if (!sold) failed.push(...g.map((i) => ({ instId: String(i.instanceId), item, dur, count: i.count, cost: Math.round(cost * i.count / total) })));
             }
             return failed;
