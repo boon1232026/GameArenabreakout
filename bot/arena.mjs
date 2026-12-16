@@ -248,13 +248,15 @@ function decodeOrderBook(buf) {
 // fee จริงคิดจากราคามาตรฐาน (ref) ไม่ใช่ราคาขาย: qty × ceil(ref/32), ขั้นต่ำ 8
 // ยืนยัน pcap: เกราะ 4×ceil(376/32)=48, 301098043 ceil(38848/32)=1214 (ขาย 32829 แต่ fee จาก ref)
 const marketFee = (refPerUnit, qty) => Math.max(8, qty * Math.ceil(refPerUnit / 32));
+// ลำดับ field ตาม pcap s=129 (15_ธ.ค._02_48_16, ×4 @376) ทีละไบต์:
+//   f1{ f5{f1:0,f2:instId,f3:qty} ×N, f7:dur, f8:fee, f1:item, f2:total, f3:price, f4:kind, f6:1 }
+// อย่าเรียง field ใหม่ — กลุ่มที่เขียนต่างลำดับโดน -81204/-89113 (อ่าน instId ผิดตำแหน่ง)
 function marketSellPayload(instances, item, price, dur = 0, ref = 0, fee = undefined) {
   const total = instances.reduce((s, i) => s + i.count, 0);
   const inner = Wire.concat(
-    Wire.integer(2, total), Wire.integer(3, price), Wire.integer(4, MARKET_KIND),
-    ...instances.map((i) => Wire.blob(5, Wire.concat(Wire.integer(2, i.instanceId), Wire.integer(3, i.count), Wire.integer(1, 0)))),
-    Wire.integer(6, 1), Wire.integer(7, dur), Wire.integer(1, item),
-    Wire.integer(8, fee ?? marketFee(ref || price, total)));
+    ...instances.map((i) => Wire.blob(5, Wire.concat(Wire.integer(1, 0), Wire.integer(2, i.instanceId), Wire.integer(3, i.count)))),
+    Wire.integer(7, dur), Wire.integer(8, fee ?? marketFee(ref || price, total)), Wire.integer(1, item),
+    Wire.integer(2, total), Wire.integer(3, price), Wire.integer(4, MARKET_KIND), Wire.integer(6, 1));
   return Wire.blob(1, inner);
 }
 
@@ -1115,6 +1117,7 @@ export class ArenaClient {
       // รายการอยากซื้อ (0x8f20022) — item ที่ปักหมุด "ต้องการ" ไว้ server ล็อกขายไม่ได้ทั้งตลาดและ NPC (-89120)
       // ต้องดึงก่อนรับเมล/เคลียร์ที่ ไม่งั้นแผนขายจะเลือกของที่ล็อกอยู่
       let pendingItems = new Set();
+      const heldInst = new Set(); // instId ของค้างขาย (เติมจาก pend ในบล็อก contacts ด้านล่าง) — ประกาศตรงนี้เพราะ liqValue ใช้
       try {
         pendingItems = new Set(decodeMyOrders(await this.requestWithReconnect(0x8f20022, Buffer.alloc(0)))
           .map((o) => o.item));
@@ -1360,7 +1363,7 @@ export class ArenaClient {
           let pendAll = {};
           try { pendAll = JSON.parse(fs.readFileSync(pendFile, 'utf8')); } catch {}
           const pend = pendAll[email] || [];
-          const heldInst = new Set(pend.map((e) => String(e.instId))); // instId ของค้างขาย — ห้ามขาย NPC ตอนเคลียร์ที่ (กฎ: ขายตลาดเท่านั้น)
+          for (const e of pend) heldInst.add(String(e.instId)); // instId ของค้างขาย — ห้ามขาย NPC ตอนเคลียร์ที่ (กฎ: ขายตลาดเท่านั้น)
           let matsBoughtThisRun = 0;
           // itemId ที่พิสูจน์แล้วว่า type ลงตลาดไม่ได้ (-81204 บนของ unbound เท่านั้น — ของผูกไม่เข้าลิสต์นี้)
           // noMktInst (instId ที่ผูก/ล็อก) โหลดไว้ด้านบนแล้ว (scope run)
@@ -1499,6 +1502,13 @@ export class ArenaClient {
               if (lastCode !== -89122) break;
               px = Math.max(1, Math.floor(px * 0.5));
               this.log(`[sell] ${itemLabel(item)} ราคาเกินเพดาน → ลอง @${px}`);
+            }
+            // SELL_STACK payload เทียบ pcap s=151 ทีละไบต์แล้ว — f5 พิกัดส่งถูกและทุก fee ล้มด้วย -80001
+            // เหลือตัวแปรเดียวคือตัว instance → กองนี้ผูกตลาด (SELL_STACK ตอบ -80001 แทน -81204 เช่น กระสุนของแลก)
+            if (stack && pos0 && lastCode === -80001) {
+              for (const i of insts) noMktInst.add(String(i.instanceId));
+              saveNoMktInst();
+              if (fromBarter) { rewardNoMkt.add(item); saveRewardNoMkt(); if (rewardOk.delete(item)) saveRewardOk(); }
             }
             this.log(`[sell] ตลาดปฏิเสธ ${item} ×${qty} @${px} (ฐาน ${base}, tick ${tick}${stack ? `, f5=${pos0 ? pos0.c + ',' + pos0.r : 'ไม่มี'}` : ''}): ${lastErr}`);
             return false;
