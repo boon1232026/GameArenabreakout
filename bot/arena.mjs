@@ -1605,6 +1605,7 @@ export class ArenaClient {
           // ของรางวัลที่รอบก่อนลงขายไม่สำเร็จ → ลองใหม่ (เฉพาะชิ้นที่ยังอยู่ในคลัง)
           // รวมชิ้นชนิด+ทนทานเดียวกันเป็น listing เดียว — ของเก่าขายกลุ่มได้แน่ ลดการกินช่องตลาด 8 ช่อง
           const keepPend = [];
+          const rewardQueue = new Map(); // item → {insts, cost, entries:[{b, gotQty}]} — สะสมของรางวัลขายรวมทีเดียว (ลดลิสติ้งซ้ำชนิดเดียวกันจากหลาย rep)
           const pendGroups = new Map(); // `${item}:${dur}` → {insts, cost, barter}
           for (const e of pend) {
             const live = e.instId && syncStash().live.get(String(e.instId));
@@ -1858,16 +1859,26 @@ export class ArenaClient {
                 if (dur && durOf[d.item] !== dur) { durOf[d.item] = dur; try { fs.writeFileSync(durFile, JSON.stringify(durOf)); } catch {} }
                 const gotQty = ex.items.reduce((s, x) => s + x.count, 0);
                 r.contacts.bought.push({ item: d.item, paid: d.matCost, sellAt: d.sellAt, mktLow: d.mktLow, cname: cName(d.cid) + '(แลก)', qty: gotQty, unbound: true });
-                this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)}${rep ? ` (รอบที่ ${rep + 1})` : ''} → ลงขายตลาด`);
-                const held = await sellItems(ex.items, d.item, dur, d.matCost, true);
-                keepPend.push(...held);
-                for (const h of held) heldInst.add(String(h.instId));
-                if (held.length) { // ของรางวัลค้างขาย = ตลาดไม่รับ → นับมูลค่าที่ขายได้จริง (ราคา NPC) ไม่ใช่ราคาตลาด
-                  const b = r.contacts.bought[r.contacts.bought.length - 1];
-                  const hq = held.reduce((s, x) => s + (x.count || 1), 0);
-                  b.sellAt = Math.round(((gotQty - hq) * d.sellAt + hq * vendorUnitPrice(npcT, d.item)) / gotQty);
-                  b.held = hq;
-                }
+                this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)}${rep ? ` (รอบที่ ${rep + 1})` : ''} → เข้าคิวขาย`);
+                let q = rewardQueue.get(d.item);
+                if (!q) rewardQueue.set(d.item, q = { insts: [], cost: d.matCost, sellAt: d.sellAt, entries: [] });
+                for (const x of ex.items) q.insts.push(x);
+                q.entries.push({ b: r.contacts.bought[r.contacts.bought.length - 1], gotQty });
+              }
+            }
+          }
+          // ขายของรางวัลที่สะสม — ชนิด+dur เดียวกันรวมลิสติ้งเดียว (sellItems จัดกลุ่มตาม dur อยู่แล้ว)
+          for (const [item, q] of rewardQueue) {
+            stop();
+            const held = await sellItems(q.insts, item, q.insts[0]?.dur || 0, q.cost, true);
+            keepPend.push(...held);
+            for (const h of held) heldInst.add(String(h.instId));
+            if (held.length) { // ของรางวัลค้างขาย = ตลาดไม่รับ → นับมูลค่าที่ขายได้จริง (ราคา NPC) ไม่ใช่ราคาตลาด
+              let hq = held.reduce((s, x) => s + (x.count || 1), 0);
+              for (let i = q.entries.length - 1; i >= 0 && hq > 0; i--) { // ค้าง = ของรอบหลังก่อน
+                const e = q.entries[i], take = Math.min(hq, e.gotQty); hq -= take;
+                e.b.sellAt = Math.round(((e.gotQty - take) * e.b.sellAt + take * vendorUnitPrice(npcT, item)) / e.gotQty);
+                e.b.held = (e.b.held || 0) + take;
               }
             }
           }
