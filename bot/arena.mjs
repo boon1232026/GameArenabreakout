@@ -1062,6 +1062,18 @@ export class ArenaClient {
       if (!Array.isArray(rewardNoMktAll)) rewardNoMktAll = Object.values(rewardNoMktAll).flat(); // รูปแบบเก่าแยกต่อบัญชี → รวม
       const rewardNoMkt = new Set(rewardNoMktAll);
       const saveRewardNoMkt = () => { try { fs.writeFileSync(rewardNoMktFile, JSON.stringify([...rewardNoMkt])); } catch {} };
+      // shopId ที่สิทธิ์แลกหมดแล้ว (-80600) — จำข้ามรอบต่อวัน ไม่เสียเงินซื้อวัตถุดิบก่อนรู้ว่าแลกไม่ได้
+      const barterDoneFile = 'bot/barter-done.json';
+      let barterDoneAll = {};
+      try { barterDoneAll = JSON.parse(fs.readFileSync(barterDoneFile, 'utf8')); } catch {}
+      const today = new Date().toISOString().slice(0, 10);
+      const barterDoneKey = email + ':' + today;
+      const barterDone = new Set(barterDoneAll[barterDoneKey] || []);
+      const saveBarterDone = () => {
+        barterDoneAll = Object.fromEntries(Object.entries(barterDoneAll).filter(([k]) => k.endsWith(today))); // เคลียร์คีย์วันเก่า
+        barterDoneAll[barterDoneKey] = [...barterDone];
+        try { fs.writeFileSync(barterDoneFile, JSON.stringify(barterDoneAll)); } catch {}
+      };
       const liqSold = [];             // ของที่ขาย NPC เพื่อเปิดที่ (รายงานใน dashboard)
       const stashRows = () => {
         const buf = pushBuf();
@@ -1619,6 +1631,7 @@ export class ArenaClient {
               stop();
               if (dealsDone >= (opts.contacts.maxBarter ?? 5)) break;
               if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลราคาประเมินต่อรอบ`); continue; } // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
+              if (barterDone.has(d.shopId)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: สิทธิ์แลกหมดแล้ววันนี้`); continue; }
               for (let rep = 0; rep < 8; rep++) { // วนกดแลกซ้ำจนครบสิทธิ์ — เซิร์ฟเวอร์ตอบ error (เช่น -80600) เมื่อของในดีลหมด
                 stop();
                 if (rep && (rewardNoMkt.has(d.item) || mktFull)) break; // ของรางวัลผูก / ช่องขายเต็ม → อย่าตุนเพิ่ม
@@ -1716,6 +1729,7 @@ export class ArenaClient {
                   if (!(await ensureBlock(w, h, `ของรางวัล ${itemLabel(d.item)}`, Math.max(5000, d.profit)))) break;
                 }
                 if (ex.error || !ex.items.length) {
+                  if (ex.error === -80600) { barterDone.add(d.shopId); saveBarterDone(); } // สิทธิ์หมด → ไม่ซื้อวัตถุดิบดีลนี้ซ้ำทั้งวัน
                   this.log(rep
                     ? `[contacts] ${itemLabel(d.item)}: สิทธิ์แลกหมดหลังทำ ${rep} ครั้ง (code ${ex.error ?? 'ไม่มีของ'})`
                     : `[contacts] แลก ${itemLabel(d.item)} (shopId ${d.shopId}) ไม่สำเร็จ: code ${ex.error ?? 'ไม่มีของ'} — วัตถุดิบยังอยู่ในคลัง`);
