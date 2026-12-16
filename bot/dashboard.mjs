@@ -27,7 +27,7 @@ const state = {
   results: lastResults,
   config: {
     accounts: [], buyRules: [], sellRules: [], catalog: [],
-    settings: { delayMs: 3000, marginPct: 10, sellUnder: 1, auto: true, autoBudget: 30000, autoSellInv: true, contacts: true, contactsOnly: [3], loop: false, loopWaitMin: 10 },
+    settings: { delayMs: 3000, marginPct: 10, sellUnder: 1, auto: true, autoBudget: 30000, autoSellInv: true, contacts: true, contactsOnly: [3], loop: false, loopWaitMin: 10, sellAtLoss: true },
   },
 };
 
@@ -106,6 +106,7 @@ async function runBatch() {
           stackSize: settings.contactsStackSize ?? 0,
           sellUnder: settings.sellUnder ?? 1,
           liquidate: settings.contactsLiquidate === true,
+          sellAtLoss: settings.sellAtLoss !== false,
         } : null,
         marginPct: settings.marginPct ?? 10,
         sellUnder: settings.sellUnder ?? 1,
@@ -334,6 +335,7 @@ button.danger{background:var(--bad)}button:disabled{opacity:.4;cursor:default}
 <div class="cfgGroup"><h3>สายข่าว</h3>
 <label title="ใส่ id = โหมดสายข่าวอย่างเดียว: ไม่ซื้อตลาด/ไม่ใช้กฎอื่น และข้ามบัญชีที่ไม่มีตัวนี้ — 3=ดิค วินสัน(แลกของ: ปืน/เกราะ) · 6=ร้านกระสุน · 7=ร้านยา · 9=ร้านเกียร์ · 101=พรีเมียม · เว้นว่าง=สแกนทุกตัว">เฉพาะ id <input id="contactsOnly" placeholder="ว่าง=ทุกตัว" onchange="saveAll(true)"></label>
 <label title="ของที่ซื้อมาเป็นกองใหญ่ เช่น กระสุน 120 นัด — ใส่เลข = แบ่งลงขายทีละกองเล็ก">แบ่งขายทีละ <input id="contactsStack" type="number" min="0" placeholder="0" onchange="saveAll(true)"> นัด/ชิ้น</label>
+<label title="ติ๊ก = ขายทิ้งแม้ขาดทุน (เคลียร์คลัง) · ไม่ติ๊ก = ถ้าราคาขายต่ำกว่าทุนจะเก็บไว้ไม่ขาย — ใช้กับของที่ตลาดไม่รับแล้วต้องขาย NPC หรือของที่ราคาตลาดตกต่ำกว่าทุน"><input id="sellAtLoss" type="checkbox" onchange="saveAll(true)"> ขายของที่ขาดทุน</label>
 <div class="mut small">เช่น ซื้อกระสุนมา 120 นัด → ใส่ 10 = ลงขาย 12 รายการ รายการละ 10 นัด (ขายออกง่ายกว่า) · ใส่ 0 = ขายทั้งกองล็อตเดียว</div>
 <div class="mut small">เฉพาะ id: 3 = ดิค วินสัน · ใส่แล้วซื้อจากเขาอย่างเดียว ไม่ทำอย่างอื่น</div></div>
 <div class="cfgGroup"><h3>ตลาด / Auto</h3>
@@ -542,6 +544,7 @@ function renderForms(){
   if($('setAuto'))$('setAuto').checked=c.settings.auto!==false;
   if($('autoSellInv'))$('autoSellInv').checked=c.settings.autoSellInv!==false;
 
+  if($('sellAtLoss'))$('sellAtLoss').checked=c.settings.sellAtLoss!==false;
   $('contactsOnly').value=(c.settings.contactsOnly||[]).join(',');
   $('contactsStack').value=c.settings.contactsStackSize||'';
   $('autoBudget').value=c.settings.autoBudget??30000;
@@ -579,6 +582,7 @@ async function saveAll(quiet){const c=S.config;if($('delayMs'))c.settings.delayM
   c.settings.marginPct=Number($('marginPct').value)||10;c.settings.sellUnder=Number($('sellUnder').value)||1;
   if($('setAuto'))c.settings.auto=$('setAuto').checked;
   if($('autoSellInv'))c.settings.autoSellInv=$('autoSellInv').checked;
+  if($('sellAtLoss'))c.settings.sellAtLoss=$('sellAtLoss').checked;
   c.settings.contacts=true;
   c.settings.contactsOnly=$('contactsOnly').value.split(',').map(s=>+s.trim()).filter(Boolean);
   c.settings.contactsStackSize=+$('contactsStack').value||0;

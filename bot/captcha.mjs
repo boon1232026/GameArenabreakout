@@ -45,6 +45,16 @@ const openUrl = (url) => {
 };
 const PROFILE = path.join(os.tmpdir(), 'ab-captcha-chrome');
 const DBG = process.env.AB_CAPTCHA_DEBUG === '1';
+const BOT_DIR = path.dirname(fileURLToPath(import.meta.url));
+// browser ในตัวแอพ: binary Electron เดียวกับตัวแอพ (packaged) หรือ electron ใน
+// node_modules (dev รัน repo เป็น appDir) → ขับ CDP ได้โดยไม่ต้องมี Chrome เลย
+const SELF_BROWSER = (() => {
+  const env = process.env.AB_APP_BIN;
+  if (env && fs.existsSync(env)) return { bin: env, appDir: null };
+  const bin = path.join(BOT_DIR, '..', 'node_modules', 'electron', 'dist',
+    process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron.exe');
+  return fs.existsSync(bin) ? { bin, appDir: path.join(BOT_DIR, '..') } : null;
+})();
 
 const PAGE = `<!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -209,14 +219,27 @@ async function waitCdpTarget(url, timeoutMs = 15000) {
 
 async function launchChrome(url) {
   if (chromeProc && chromeProc.exitCode === null) return; // already up
-  if ((CHROME.includes('/') || CHROME.includes('\\')) && !fs.existsSync(CHROME)) throw new Error(`ไม่พบ browser: ${CHROME}`);
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE; // ลูกที่ spawn เป็น Electron ต้องไม่โดนบังคับรันเป็น node
+  if (SELF_BROWSER) {
+    chromeProc = spawn(SELF_BROWSER.bin, [
+      ...(SELF_BROWSER.appDir ? [SELF_BROWSER.appDir] : []),
+      `--remote-debugging-port=${CDP_PORT}`,
+      `--user-data-dir=${PROFILE}`,
+      '--no-first-run', '--no-default-browser-check',
+      '--window-size=680,980',
+      `--ab-captcha-url=${url}`,
+    ], { stdio: 'ignore', env });
+    return;
+  }
+  if ((CHROME.includes('/') || CHROME.includes('\\')) && !fs.existsSync(CHROME)) throw new Error(`ไม่พบ browser: ${CHROME} และไม่มี binary ของแอพให้ใช้`);
   chromeProc = spawn(CHROME, [
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${PROFILE}`,
     '--no-first-run', '--no-default-browser-check',
     '--window-size=680,980',
     url,
-  ], { stdio: 'ignore' });
+  ], { stdio: 'ignore', env });
 }
 
 // PNG buffer → ARGB int pixels (like Bitmap.getPixels)
@@ -272,12 +295,34 @@ async function tap(cdp, x, y) {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 }
 
-// fetch the puzzle sprite (usually JPEG) → decode to ARGB ints via sips+png
-async function fetchSprite(url) {
+// decode sprite ผ่าน <img>+canvas ในหน้า captcha (รับ jpeg/webp/png — ไม่ต้องใช้ sips)
+async function fetchSpriteViaPage(cdp, url) {
+  const buf = await fetchRaw(url);
+  const mime = buf[0] === 0x89 ? 'image/png' : buf[0] === 0xff ? 'image/jpeg'
+    : buf.slice(0, 4).toString() === 'RIFF' ? 'image/webp' : 'image/jpeg';
+  const r = await cdp.send('Runtime.evaluate', {
+    expression: `(async()=>{const im=new Image();im.src='data:${mime};base64,${buf.toString('base64')}';await im.decode();
+      const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;
+      const x=c.getContext('2d');x.drawImage(im,0,0);const d=x.getImageData(0,0,c.width,c.height).data;
+      const px=new Array(c.width*c.height);
+      for(let i=0;i<px.length;i++)px[i]=-16777216|(d[i*4]<<16)|(d[i*4+1]<<8)|d[i*4+2];
+      return {w:c.width,h:c.height,px};})()`,
+    awaitPromise: true, returnByValue: true,
+  });
+  const v = r.result?.value;
+  if (!v?.px?.length) throw new Error('decode sprite ใน browser ไม่สำเร็จ');
+  return { px: Int32Array.from(v.px), w: v.w, h: v.h };
+}
+
+// fetch the puzzle sprite (usually JPEG) → decode to ARGB ints (browser canvas → sips fallback)
+async function fetchSprite(url, cdp) {
+  if (cdp) {
+    try { return await fetchSpriteViaPage(cdp, url); } catch (e) { dbg('page decode fail', e.message); }
+  }
   const buf = await fetchRaw(url);
   const tmp = path.join(os.tmpdir(), `ab-sprite-${Date.now()}`);
   fs.writeFileSync(tmp, buf);
-  if (process.platform !== 'darwin') { fs.unlinkSync(tmp); throw new Error('auto-solver รองรับเฉพาะ macOS (ต้องใช้ sips)'); }
+  if (process.platform !== 'darwin') { fs.unlinkSync(tmp); throw new Error('decode sprite ไม่สำเร็จ'); }
   const { execSync } = await import('node:child_process');
   execSync(`sips -s format png "${tmp}" --out "${tmp}.png"`, { stdio: 'ignore' });
   const png = fs.readFileSync(`${tmp}.png`);
@@ -325,7 +370,7 @@ function segmentSprite(px, w, h) {
 
 // solve the 3x2 "choose the most alike" grid using the raw sprite image
 async function solveImageGrid(cdp, info, iframeRect, icdp) {
-  const { px, w, h } = await fetchSprite(info.url);
+  const { px, w, h } = await fetchSprite(info.url, cdp);
   dbg(`sprite ${w}x${h}`);
   const cells = segmentSprite(px, w, h);
   if (!cells) { dbg('sprite segmentation failed'); return 'retry'; }
@@ -341,7 +386,7 @@ async function solveImageGrid(cdp, info, iframeRect, icdp) {
   let hasRef = false;
   if (info.refUrl) {
     try {
-      const ref = await fetchSprite(info.refUrl);
+      const ref = await fetchSprite(info.refUrl, cdp);
       argb.unshift({ w: ref.w, h: ref.h, pixels: Array.from(ref.px) });
       hasRef = true;
     } catch (e) { dbg('ref fetch fail', e.message); }

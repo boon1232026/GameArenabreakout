@@ -1323,6 +1323,7 @@ export class ArenaClient {
         try {
           const cMargin = opts.contacts.marginPct ?? 10;
           const cUnder = opts.contacts.sellUnder ?? opts.sellUnder ?? 1;
+          const cSellLoss = opts.contacts.sellAtLoss !== false; // false = เก็บของไว้แทนขายต่ำกว่าทุน
           // ของที่ขายไม่สำเร็จ (bot/pending-sell.json) — เก็บเป็น fallback เท่านั้น
           // ของที่ซื้อ/แลกรอบนี้ลงกริดตัวละครพร้อมพิกัดทันที (INV_PUSH มี col/row)
           // → ขายเลยในขั้นตอนท้ายรอบเดียวกัน ไม่ต้องรอ relogin (พิสูจน์จาก pcap 03_35_15)
@@ -1399,8 +1400,14 @@ export class ArenaClient {
             const npc = npcT.get(item) || {};
             if (!px) px = npc.mid || npc.ref || 0; // ไม่มีใครขาย → ใช้ราคากลาง
             if (!px) { this.log(`[sell] ${item}: ไม่มีราคาตลาด — ไม่ลงขาย`); return false; }
+            const npc0 = npc.vendor || 0;
+            const estNet = Math.floor(px * qty * 0.93) - listingFee(npc0, px, qty);
+            if (!cSellLoss && cost > 0 && estNet < cost) {
+              this.log(`[sell] ${itemLabel(item)} ×${qty}: ขายแล้วขาดทุน (รับ ~${estNet} < ทุน ${cost}) — เก็บไว้ตามตั้งค่า`);
+              return false;
+            }
             // ฐานค่าลงขาย = ราคาฐาน (npc f5); tick ของสมุดราคา = ceil(ฐาน/50) → ถ้าไม่ตรง (ความทนทานไม่เต็ม) ใช้ฐานจาก tick
-            let base = npc.vendor || 0;
+            let base = npc0;
             if (tick && Math.ceil(base / 50) !== tick) base = tick * 50 - 25;
             const fee0 = listingFee(base, px, qty);
             let lastErr = '';
@@ -1429,6 +1436,11 @@ export class ArenaClient {
           };
           const sellViaNpc = async (insts, item, cost) => { // ของที่ตลาดล็อกสิทธิ์ (-81204/-89113) → ขายสายข่าวแทน
             const vnd = vendorUnitPrice(npcT, item);
+            const qty0 = insts.reduce((s, i) => s + i.count, 0);
+            if (!cSellLoss && cost > 0 && vnd > 0 && vnd * qty0 < cost) {
+              this.log(`[sell] ${itemLabel(item)} ×${qty0}: ขาย NPC ขาดทุน (รับ ~${vnd * qty0} < ทุน ${cost}) — เก็บไว้ตามตั้งค่า`);
+              return false;
+            }
             for (const ch of [2, 1, 3, 4, 5, 6]) {
               let paid = 0;
               try {

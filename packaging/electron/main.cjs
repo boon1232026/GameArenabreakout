@@ -7,6 +7,13 @@ const http = require('node:http');
 const PORT = 8791;
 let botProc = null;
 
+// โหมด captcha: บอท spawn แอพตัวเองด้วย --ab-captcha-url เพื่อใช้เป็น browser
+// ที่ขับผ่าน CDP ได้ (ไม่ต้องพึ่ง Chrome) — แยก user-data-dir ไม่ชนโปรไฟล์แอพหลัก
+const argVal = (k) => process.argv.find((a) => a.startsWith(k))?.slice(k.length);
+const CAPTCHA_URL = argVal('--ab-captcha-url=');
+const UDD = argVal('--user-data-dir=');
+if (UDD) { try { app.setPath('userData', UDD); } catch {} }
+
 // คัดลอกโค้ดบอท + catalog ไปไว้ userData/bot — ไฟล์ .json ของผู้ใช้ (config/บัญชี/ผลลัพธ์) เก็บแยกไม่ทับ
 function ensureBotDir() {
   if (!app.isPackaged) return path.join(__dirname, '../../bot'); // dev: รันจาก repo ตรง ๆ
@@ -24,7 +31,7 @@ function startBot() {
   const botDir = ensureBotDir();
   botProc = spawn(process.execPath, [path.join(botDir, 'dashboard.mjs')], {
     cwd: path.dirname(botDir), // arena.mjs อ้าง path 'bot/...' จาก cwd
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', AB_DASH_PORT: String(PORT) },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', AB_DASH_PORT: String(PORT), AB_APP_BIN: process.execPath },
     stdio: 'ignore',
   });
   botProc.on('exit', () => { botProc = null; });
@@ -72,6 +79,11 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (CAPTCHA_URL) {
+    const w = new BrowserWindow({ width: 680, height: 980, title: 'CAPTCHA', backgroundColor: '#24192e' });
+    w.loadURL(CAPTCHA_URL);
+    return;
+  }
   startBot();
   try { await waitForBot(); } catch (e) { console.error(e); }
   createWindow();
@@ -83,5 +95,5 @@ app.whenReady().then(async () => {
 app.on('will-quit', () => { try { botProc?.kill(); } catch {} });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (CAPTCHA_URL || process.platform !== 'darwin') app.quit();
 });
