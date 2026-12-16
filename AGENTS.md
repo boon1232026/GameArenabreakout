@@ -18,6 +18,14 @@
   f5:totalCells} → rows = f5/8). The server only reports item anchors, not sizes — free space is computed conservatively
   in `bot/stash.mjs`; `learnFromAnchors` tightens size bounds from gaps between anchors, persisted to bot/item-sizes.json.
 - Stash full: mail claim returns no items + push `0x8100004 {f1:70}`; exchange returns `-80061`.
+- `0x800001f` STASH_ARRANGE = ปุ่ม "จัดระเบียบคลัง" / ย้ายของ (pcap 17_ธ.ค._05_15_55 s=82, LZ4 extra=`01000300`):
+  client computes the layout itself and commits positions. **Send ONLY records of moved items**
+  ({f3:flag=0, f4:{f1:col,f2:row}, f5:0, f6:1, f1:instId, f2:qty}) — sending the whole grid (incl. unmoved
+  items) gets `-80052` (= destination occupied/invalid). Empty res = success; `{f1:{f1:code}}` = an item
+  failed. Positions confirmed via INV_PUSH `op=3` + col/row. `f3[]` at top level = instIds leaving the grid
+  (op=2 in push) — leave empty for plain moves.
+- Grid col 8 is unusable: no item ever sits there and moves to col 8 → `-80052`. Usable columns are 1-7
+  (`USABLE_W` in `bot/stash.mjs`); the reported cell count 400 = 8×50 still includes it.
   -80061 = generic placement rejection on quickBuy AND exchange — seen in a real pcap where the game client's own
   exchange right after a successful quickBuy returned -80061 (no room for the reward).
   Durability lives in slot-meta `slm.f6` (current) / `slm.f7` (max) — sending the wrong durability on sell = -89101,

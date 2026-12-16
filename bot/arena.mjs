@@ -60,6 +60,7 @@ const CMD = {
   CONTACT_GET_ITEMS: 0x80000d6, // req {f1:contactId} → res empty — ปุ่ม "ได้รับไอเท็ม" เผย offer จำกัดเวลา (pcap 02_33_35)
   NPC_PRICE_TABLE: 0x8f40701, // req {f1:1} → res f2[]{itemId, f3, f4, f5} — ตารางราคาอ้างอิง (vendor ซื้อที่ f5/5)
   CONTACT_GIFT: 0x800010d,    // req {f1:cid, f2:0} → res f2[]{f1{f1{f1{itemId,f3:qty}}},f2:id} — ปุ่ม "ได้รับไอเท็ม" ของฟรีต่อสายข่าว
+  STASH_ARRANGE: 0x800001f,   // req {f3[]:instId นอกกริด, f1:0, f2[]:{f3:flag,f4:{f1:col,f2:row},f5:0,f6:1,f1:instId,f2:qty}, f4:0} → res 0B + INV_PUSH
 };
 
 const MARKET_KIND = 403010001; // market/currency kind constant seen in every market payload
@@ -465,6 +466,22 @@ function contactExchangePayload(shopId, materials) {
       Wire.integer(1, m.instId), Wire.integer(2, m.qty ?? 1),
       Wire.integer(3, 0), Wire.integer(4, m.itemId)))),
     Wire.integer(1, shopId));
+}
+
+// 0x800001f STASH_ARRANGE (pcap 17_ธ.ค._05_15_55 s=82 — ปุ่ม "จัดระเบียบคลัง", frame LZ4 extra=01000300):
+// client คิดเลย์เอาต์เองแล้ว commit ของทุกชิ้นบนกริดครั้งเดียว — server แค่ตรวจแล้ว push ตำแหน่งใหม่
+// layout[] = {instId, col, row, qty} ของทุกชิ้นบนกริด; offGridIds = instId ที่อยู่นอกกริด (ซ้อนใน container/บนตัวละคร)
+// record = {f3:flag(0), f4:{f1:col,f2:row}, f5:0, f6:1, f1:instId, f2:qty} — flag=1 เห็นใน 31/172 ชิ้น (คาดว่าหมุน)
+function stashArrangePayload(layout, offGridIds) {
+  return Wire.concat(
+    ...offGridIds.map((id) => Wire.integer(3, id)),
+    Wire.integer(1, 0),
+    ...layout.map((r) => Wire.blob(2, Wire.concat(
+      Wire.integer(3, r.flag || 0),
+      Wire.blob(4, Wire.concat(Wire.integer(1, r.col), Wire.integer(2, r.row))),
+      Wire.integer(5, 0), Wire.integer(6, 1),
+      Wire.integer(1, BigInt(r.instId)), Wire.integer(2, r.qty || 1)))),
+    Wire.integer(4, 0));
 }
 function decodeContactExchange(buf) {
   const out = { items: [] };
@@ -1228,10 +1245,37 @@ export class ArenaClient {
       const ensureBlock = async (w, h, why, cap) => {
         if (!npcTab) npcTab = await this.npcPriceTable().catch(() => new Map());
         const tag = `${w}×${h} (${why})`;
+        let repackTried = false;
         for (let attempt = 0; attempt < 6; attempt++) {
           const st = syncStash();
           const free = st.findBlock(w, h);
           if (free) return free;
+          // ── แผน 0: จัดคลังใหม่ (0x800001f) — ย้ายเฉพาะชิ้นที่บัง ไม่เสียของเลย ──
+          // (ทดสอบจริง: server รับ partial layout = เฉพาะ record ชิ้นที่ย้าย; ส่งทั้งกระดาน → -80052)
+          if (!repackTried) {
+            repackTried = true;
+            const locked = new Set([...noMktInst, ...heldInst]);
+            for (const it of st.live.values()) if (pendingItems.has(it.item) || protectItems.has(it.item)) locked.add(String(it.instanceId));
+            const pk = st.repackPlan(w, h, locked);
+            if (pk) {
+              try {
+                const res = await this.requestWithReconnect(CMD.STASH_ARRANGE, stashArrangePayload(pk.moves, []));
+                if (res?.length) { // {f1:{f1:code}} = มีชิ้นย้ายไม่ได้ — ไม่ applyLayout เดา ให้ INV_PUSH(op3) บอกตำแหน่งจริง
+                  const f1 = Wire.fields(res).find((t) => t.number === 1 && t.wire === 2);
+                  const code = f1 ? Number(BigInt.asIntN(64, Wire.number(Wire.fields(f1.bytes), 1))) : 0;
+                  this.log(`[stash] จัดคลังตอบ code ${code}`);
+                } else st.applyLayout(pk.moves); // res ว่าง = สำเร็จ — ใช้ตำแหน่งที่วางไว้เลย (push จะยืนยันอีกที)
+                await new Promise((s) => setTimeout(s, 400)); // รอ INV_PUSH ตำแหน่งใหม่
+                const st2 = syncStash();
+                const pos = st2.findBlock(w, h);
+                if (pos) { this.log(`[stash] จัดคลังเปิดที่ ${tag} แถว ${pos.r} คอลัมน์ ${pos.c} — ย้าย ${pk.moves.length} ชิ้น ไม่ต้องขาย`); return pos; }
+                this.log(`[stash] ย้าย ${pk.moves.length} ชิ้นแล้วยังไม่ได้ที่ ${tag} — เคลียร์ขายต่อ`);
+              } catch (e) {
+                if (e.stopped) throw e;
+                this.log(`[stash] จัดคลังไม่สำเร็จ: ${e.message} — เคลียร์ขายต่อ`);
+              }
+            }
+          }
           // ── แผน A: ตลาด ──
           const mPlan = mktFull ? null : st.planFreeSimple(w, h, mktValue);
           if (mPlan) {
@@ -1711,8 +1755,14 @@ export class ArenaClient {
               const mval = mktValue;
               const cap = Math.max(5000, d.profit);
               let mi = 0;
+              const lockedDry = new Set();
+              for (const it of st.live.values()) if (pendingItems.has(it.item) || protectItems.has(it.item) || noMktInst.has(String(it.instanceId))) lockedDry.add(String(it.instanceId));
               const tryPlace = (w, h, tag) => {
                 let pos = dry.findBlock(w, h);
+                if (!pos) { // ลองจัดคลังจำลองก่อน (ตรงกับแผน 0 ใน ensureBlock) — ได้ที่โดยไม่ต้องขาย
+                  const pk = dry.repackPlan(w, h, lockedDry);
+                  if (pk) { dry.applyLayout(pk.moves); pos = dry.findBlock(w, h); }
+                }
                 if (!pos) {
                   const mPlan = dry.planFreeSimple(w, h, mval);
                   const plan = mPlan || dry.planFree(w, h, liqValue);
@@ -2287,4 +2337,4 @@ async function main() {
 
 if (process.argv[1]?.endsWith('arena.mjs')) main().catch((e) => { console.error(e); process.exit(1); });
 
-export { CMD, decodeMarketListings, decodePushItems, decodeOrderBook, decodeInventory, decodeBatchBook, decodeMailList, decodeMailClaim, decodeOrderPush, decodeBuyStackRes, decodeContactList, decodeContactShop, decodeContactDetail, decodeContactBuy, decodeMyOrders, decodeMySales, quotePayload, decodeQuote, quickBuyPayload, listingFee, checkSellRes, marketListPayload, marketBuyPayload, marketBuyStackPayload, marketBookPayload, marketBatchBookPayload, marketSellPayload, marketSellStackPayload, contactShopPayload, contactDetailPayload, contactBuyPayload, contactExchangePayload, decodeContactExchange, vendorSellPayload, decodeVendorSell, decodeNpcPriceTable, vendorUnitPrice, contactGiftPayload, decodeContactGift, MARKET_KIND };
+export { CMD, decodeMarketListings, decodePushItems, decodeOrderBook, decodeInventory, decodeBatchBook, decodeMailList, decodeMailClaim, decodeOrderPush, decodeBuyStackRes, decodeContactList, decodeContactShop, decodeContactDetail, decodeContactBuy, decodeMyOrders, decodeMySales, quotePayload, decodeQuote, quickBuyPayload, listingFee, checkSellRes, marketListPayload, marketBuyPayload, marketBuyStackPayload, marketBookPayload, marketBatchBookPayload, marketSellPayload, marketSellStackPayload, contactShopPayload, contactDetailPayload, contactBuyPayload, contactExchangePayload, stashArrangePayload, decodeContactExchange, vendorSellPayload, decodeVendorSell, decodeNpcPriceTable, vendorUnitPrice, contactGiftPayload, decodeContactGift, MARKET_KIND };
