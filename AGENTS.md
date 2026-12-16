@@ -36,3 +36,9 @@
   -89122 = price over ceiling (halve and retry), -81206 = sell slots full (~8/account) → keep items pending.
 - Ammo (item 202xxx) needs >10 rounds per market listing; smaller stacks go to NPC. Meds/first-aid CAN list
   on market when unbound — no drug-type restriction exists.
+- Barter offer material specs ROTATE server-side (same shopId keeps reward but changes cost item/qty —
+  proven: 401050003 needed โน๊ตบุ๊ค×1 at 04:26 then ×4 an hour later). Exchanging with a stale spec → -80001;
+  sending too few units of the current spec → -80608. On those codes the bot re-fetches the offer and retries
+  once with the fresh costs. Other exchange codes: -80600 = daily quota exhausted, -80061 = no reward space.
+- Buying mats for a barter goes through normal market buys → items land in market mail box 3; claimMailBox(3)
+  polls ~4.5s because the server creates the mail asynchronously.
