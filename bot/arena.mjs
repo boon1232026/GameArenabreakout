@@ -428,12 +428,16 @@ function vendorSellPayload(items, channel = 1) {
 }
 
 function decodeVendorSell(buf) {
-  // res: f2[]{f1:koen, f2:paid} — batch คืนหลาย record → รวมทั้งหมด
+  // res: f2[]{f1:koen, f2:paid} — batch คืนหลาย record (ตามลำดับที่ส่ง) → รวมทั้งหมด + แจกต่อ record
   let paid = 0;
+  const records = [];
   for (const f of Wire.fields(buf)) {
-    if (f.number === 2 && f.wire === 2) paid += Number(Wire.number(Wire.fields(f.bytes), 2));
+    if (f.number !== 2 || f.wire !== 2) continue;
+    const e = Wire.fields(f.bytes);
+    const r = { koen: Number(Wire.number(e, 1)), paid: Number(Wire.number(e, 2)) };
+    records.push(r); paid += r.paid;
   }
-  return { paid };
+  return { paid, records };
 }
 
 // 0x8f40701 NPC price table: res f2[]{f1:itemId, f3, f4, f5}
@@ -1145,7 +1149,11 @@ export class ArenaClient {
       // เคลียร์ที่ด้วยการลงขายตลาด — ของถูกหักออกจากคลังทันที (เงินมาทางเมลทีหลัง) จึงได้ช่องว่างจริง
       // ต่างจากขาย NPC ที่เซิร์ฟเวอร์เอากองเงินใหม่มาวางทับช่องที่เพิ่งว่าง (ของ 1 ช่อง = ได้ที่เพิ่ม 0)
       // คืน มูลค่าขายโดยประมาณ (>0 = ลงสำเร็จ) หรือ 0 = ลงไม่ได้ → caller ขาย NPC ต่อ
-      const liqViaMarket = async (it) => {
+      // its = 1 instId หรือหลาย instId ของชนิด+dur เดียวกัน → ลิสติ้งเดียว
+      const liqViaMarket = async (its) => {
+        if (!Array.isArray(its)) its = [its];
+        const it = its[0];
+        const total = its.reduce((s, x) => s + x.count, 0);
         const is202 = Math.floor(it.item / 1e6) === 202;
         if (is202 && it.count <= 10) return { paid: 0, err: 'กระสุน ≤10 นัด — ตลาดไม่รับ (ขั้นต่ำ 10+)', lock: true }; // กฎเกม: กระสุนต้องมากกว่า 10 นัด
         let px = 0, tick = 0;
@@ -1161,9 +1169,9 @@ export class ArenaClient {
         let base = npc.vendor || 0;
         if (tick && Math.ceil(base / 50) !== tick) base = tick * 50 - 25;
         let lastErr = '', lastCode = 0, fee = 0;
-        const isStack = it.count > 1 || Math.floor(it.item / 1e6) === 202; // กระสุน (202xxx) ต้องใช้ SELL_STACK แม้เหลือ 1 นัด — MARKET_SELL จะโดน -89112
+        const isStack = its.length === 1 && (it.count > 1 || is202); // กระสุน/กอง stack ใช้ SELL_STACK — หลาย instId → MARKET_SELL ลิสติ้งเดียว
         for (let cut = 0; cut < 3; cut++) { // -89122 = ราคาเกินเพดาน → ลดราคาครึ่งหนึ่งแล้วลองใหม่
-          const fee0 = listingFee(base, px, it.count);
+          const fee0 = listingFee(base, px, total);
           // รูปแบบ payload ของ SELL_STACK (pcap s=151: กองบนกริดต้องส่ง f5 พิกัด col/row — ไม่ส่งโดน -80001)
           const pos = it.col !== undefined ? { c: it.col, r: it.row } : undefined;
           const stackPl = (p) => marketSellStackPayload(it.instanceId, it.item, it.count, px, it.count, 1, it.dur || 0, 0, fee, p);
@@ -1173,10 +1181,10 @@ export class ArenaClient {
             try {
               checkSellRes(isStack
                 ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(pos))
-                : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload([{ instanceId: it.instanceId, count: it.count }], it.item, px, it.dur || 0, 0, fee)));
-              if (isStack) this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (f5 พิกัด ${pos ? `${pos.c},${pos.r}` : 'ไม่มี'})`);
+                : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload(its.map((x) => ({ instanceId: x.instanceId, count: x.count })), it.item, px, it.dur || 0, 0, fee)));
+              if (isStack || its.length > 1) this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${total} @${px} สำเร็จ (${its.length} inst${pos ? `, f5 พิกัด ${pos.c},${pos.r}` : ''})`);
               if (noMktIds.delete(it.item)) { saveNoMkt(); this.log(`[stash] ${itemLabel(it.item)} ขายได้จริง — ลบออกจาก blacklist ตลาด`); } // blacklist พลาด → แก้ตัวเอง
-              return { paid: px * it.count, err: '' };
+              return { paid: px * total, err: '' };
             } catch (e) {
               if (e.stopped) throw e;
               lastErr = e.message; lastCode = Number(e.code);
@@ -1219,12 +1227,32 @@ export class ArenaClient {
           const mPlan = mktFull ? null : st.planFreeSimple(w, h, mktValue);
           if (mPlan) {
             let mN = 0, mGot = 0, failed = 0;
+            const groups = new Map(); // ชนิด+dur เดียวกัน → ลิสติ้งเดียว (stack inst = กลุ่มตัวเอง)
             for (const it of mPlan.sell) {
+              const k = (it.count > 1 || Math.floor(it.item / 1e6) === 202) ? `s${it.instanceId}` : `${it.item}:${it.dur || 0}`;
+              if (!groups.has(k)) groups.set(k, []);
+              groups.get(k).push(it);
+            }
+            for (const g of groups.values()) {
               stop();
+              const it = g[0], total = g.reduce((s, x) => s + x.count, 0);
               let r2 = { paid: 0, err: '' };
-              try { r2 = await liqViaMarket(it); } catch (e) { if (e.stopped) throw e; r2.err = e.message; }
-              if (r2.paid > 0) { st.remove(it.instanceId); mN++; mGot += r2.paid; liqSold.push({ item: it.item, value: r2.paid, qty: it.count, via: 'market', liq: true, cost: vendorUnitPrice(npcTab, it.item) * it.count }); }
-              else { mktSkip.add(String(it.instanceId)); if (r2.lock) { noMktInst.add(String(it.instanceId)); saveNoMktInst(); } failed++; this.log(`[stash] ตลาดไม่รับ ${itemLabel(it.item)}×${it.count}: ${r2.err || '—'}`); }
+              try { r2 = await liqViaMarket(g); } catch (e) { if (e.stopped) throw e; r2.err = e.message; }
+              let sub = [g];
+              if (!r2.paid && g.length > 1 && r2.lock) sub = g.map((x) => [x]); // กลุ่มโดนปฏิเสธ (อาจมีชิ้นผูกปน) → แยกทีละชิ้น
+              for (const gg of sub) {
+                const it2 = gg[0], t2 = gg.reduce((s, x) => s + x.count, 0);
+                if (gg !== g) { stop(); try { r2 = await liqViaMarket(gg); } catch (e) { if (e.stopped) throw e; r2 = { paid: 0, err: e.message }; } }
+                if (r2.paid > 0) {
+                  for (const x of gg) st.remove(x.instanceId);
+                  mN += gg.length; mGot += r2.paid;
+                  liqSold.push({ item: it2.item, value: r2.paid, qty: t2, via: 'market', liq: true, cost: vendorUnitPrice(npcTab, it2.item) * t2 });
+                } else {
+                  for (const x of gg) mktSkip.add(String(x.instanceId));
+                  if (r2.lock) { for (const x of gg) noMktInst.add(String(x.instanceId)); saveNoMktInst(); }
+                  failed++; this.log(`[stash] ตลาดไม่รับ ${itemLabel(it2.item)}×${t2}: ${r2.err || '—'}`);
+                }
+              }
             }
             if (mN) this.log(`[stash] เคลียร์ที่ ${tag}: ลงตลาด ${mN} ชิ้น ~+${mGot} koen`);
             if (!failed) continue; // ขายครบ → รอบถัดไป findBlock น่าจะเจอ
@@ -1236,19 +1264,41 @@ export class ArenaClient {
           const liqCap = cap ?? opts.contacts?.maxLiqValue ?? 5000;
           if (plan.cost > liqCap) { this.log(`[stash] หาที่ ${tag}: ต้องขายของมูลค่า ~${plan.cost} koen เกินเพดาน ${liqCap} — ข้าม`); return null; }
           let got = 0, n = 0;
+          const npcGroups = new Map(); // ชนิดเดียวกัน → ยิง call เดียว (ประหยัด RPC + ลด log ซ้ำ)
           for (const it of plan.sell) {
+            const k = String(it.item);
+            if (!npcGroups.has(k)) npcGroups.set(k, []);
+            npcGroups.get(k).push(it);
+          }
+          for (const g of npcGroups.values()) {
             stop();
-            const vnd = vendorUnitPrice(npcTab, it.item) * it.count;
-            let paid = 0, errN = '';
+            const it = g[0], total = g.reduce((s, x) => s + x.count, 0);
+            const unit = vendorUnitPrice(npcTab, it.item);
+            const expected = unit * total;
+            let paid = 0, errN = '', recs = null;
             for (const ch of [2, 1, 3, 4, 5, 6]) { // ช่อง 2 ไม่รับ → ลองสายข่าวช่องอื่น (แต่ละคนรับของคนละหมวด เช่น ยา/ปฐมพยาบาล)
               try {
-                ({ paid } = decodeVendorSell(await this.requestWithReconnect(CMD.CONTACT_BUY,
-                  vendorSellPayload([{ instId: it.instanceId, qty: it.count, expectedKoen: vnd }], ch))));
+                const res = decodeVendorSell(await this.requestWithReconnect(CMD.CONTACT_BUY,
+                  vendorSellPayload(g.map((x) => ({ instId: x.instanceId, qty: x.count, expectedKoen: unit * x.count })), ch)));
+                paid = res.paid; recs = res.records;
               } catch (e) { if (!e.stopped) errN = e.message; else throw e; }
               if (paid > 0) { if (ch !== 2) this.log(`[stash] ขาย NPC ช่อง ${ch} สำเร็จ`); break; }
             }
-            if (paid > 0) { st.remove(it.instanceId); got += paid; n++; liqSold.push({ item: it.item, value: paid, qty: it.count, via: 'npc', liq: true, cost: vnd }); }
-            else { unsellable.add(String(it.instanceId)); this.log(`[stash] NPC ไม่รับ ${itemLabel(it.item)}×${it.count}: ${errN || 'ตอบ 0'}`); }
+            if (paid >= expected) {
+              for (const x of g) st.remove(x.instanceId);
+              got += paid; n += g.length;
+              liqSold.push({ item: it.item, value: paid, qty: total, via: 'npc', liq: true, cost: expected });
+            } else if (paid > 0 && recs?.length === g.length) { // จ่ายไม่ครบ — record i ตรงกับ inst i → ลบเฉพาะที่จ่าย
+              for (let i = 0; i < g.length; i++) {
+                if (!recs[i].paid) { unsellable.add(String(g[i].instanceId)); continue; }
+                st.remove(g[i].instanceId); n++;
+              }
+              got += paid;
+              liqSold.push({ item: it.item, value: paid, qty: total, via: 'npc', liq: true, cost: expected });
+            } else {
+              for (const x of g) unsellable.add(String(x.instanceId));
+              this.log(`[stash] NPC ไม่รับ ${itemLabel(it.item)}×${total}: ${paid ? `จ่าย ${paid}/${expected}` : errN || 'ตอบ 0'}`);
+            }
           }
           this.log(`[stash] เคลียร์ที่ ${tag} แถว ${plan.r} คอลัมน์ ${plan.c}: ขาย NPC ${n}/${plan.sell.length} ชิ้น +${got} koen`);
         }
