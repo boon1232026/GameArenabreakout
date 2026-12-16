@@ -1286,6 +1286,19 @@ export class ArenaClient {
               if (!groups.has(k)) groups.set(k, []);
               groups.get(k).push(it);
             }
+            // รวมชิ้น dur=0 ชนิดเดียวกันที่กระจายที่อื่นในคลังเข้าลิสติ้งเดียวกัน — ของถูกเคลียร์ที่อยู่แล้ว
+            // ยุบหลายลิสติ้ง ×1 → 1 ลิสติ้ง ×N (ประหยัดช่องตลาด 8 ช่อง + fee) — ของมีทนทานรวมไม่ได้ (server -81204)
+            for (const [k, g] of groups) {
+              if (k[0] === 's') continue;
+              const itemId = Number(k.split(':')[0]);
+              for (const it of st.live.values()) {
+                if (g.length >= 10) break;
+                if (it.item !== itemId || (it.dur || 0) > 0 || it.count > 1 || st.parents.has(String(it.instanceId))) continue;
+                if (g.some((x) => String(x.instanceId) === String(it.instanceId))) continue;
+                if (mktValue(it) === null) continue; // ล็อก/ผูก/อยากซื้อ/เคยโดนปฏิเสธ → ขายไม่ได้
+                g.push(it);
+              }
+            }
             for (const g of groups.values()) {
               stop();
               const it = g[0], total = g.reduce((s, x) => s + x.count, 0);
