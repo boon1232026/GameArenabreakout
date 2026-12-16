@@ -1434,6 +1434,9 @@ export class ArenaClient {
             let base = npc.vendor || 0;
             if (tick && Math.ceil(base / 50) !== tick) base = tick * 50 - 25;
             let lastErr = '', lastCode = 0;
+            const stack = insts.length === 1 && (insts[0].count > 1 || Math.floor(item / 1e6) === 202); // กระสุน (202xxx) ต้อง SELL_STACK แม้เหลือ 1 นัด
+            const lv = stack ? syncStash().live.get(String(insts[0].instanceId)) : null; // กองบนกริดต้องส่ง f5 พิกัด col/row ตาม pcap s=151
+            const pos0 = stack ? (insts[0].col !== undefined ? { c: insts[0].col, r: insts[0].row } : (lv && lv.col !== undefined ? { c: lv.col, r: lv.row } : undefined)) : undefined;
             for (let cut = 0; cut < 3; cut++) { // -89122 = ราคาเกินเพดาน → ลดครึ่งแล้วลองใหม่ (แค่หาราคาไม่เจอ ห้ามจดชนิด)
               const fee0 = listingFee(base, px, qty);
               const estNet = Math.floor(px * qty * 0.93) - fee0;
@@ -1442,9 +1445,6 @@ export class ArenaClient {
                 return false;
               }
               lastCode = 0;
-              const stack = insts.length === 1 && (insts[0].count > 1 || Math.floor(item / 1e6) === 202); // กระสุน (202xxx) ต้อง SELL_STACK แม้เหลือ 1 นัด
-              const lv = syncStash().live.get(String(insts[0].instanceId)); // กองบนกริดต้องส่ง f5 พิกัด col/row ตาม pcap s=151
-              const pos0 = insts[0].col !== undefined ? { c: insts[0].col, r: insts[0].row } : (lv && lv.col !== undefined ? { c: lv.col, r: lv.row } : undefined);
               const stackPl = (p, fee) => marketSellStackPayload(insts[0].instanceId, item, qty, px, qty, 1, dur, 0, fee, p);
               for (const dlt of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
                 stop();
@@ -1490,7 +1490,7 @@ export class ArenaClient {
               px = Math.max(1, Math.floor(px * 0.5));
               this.log(`[sell] ${itemLabel(item)} ราคาเกินเพดาน → ลอง @${px}`);
             }
-            this.log(`[sell] ตลาดปฏิเสธ ${item} ×${qty} @${px} (ฐาน ${base}, tick ${tick}): ${lastErr}`);
+            this.log(`[sell] ตลาดปฏิเสธ ${item} ×${qty} @${px} (ฐาน ${base}, tick ${tick}${stack ? `, f5=${pos0 ? pos0.c + ',' + pos0.r : 'ไม่มี'}` : ''}): ${lastErr}`);
             return false;
           };
           const sellViaNpc = async (insts, item, cost) => { // ของที่ตลาดล็อกสิทธิ์ (-81204/-89113) → ขายสายข่าวแทน
