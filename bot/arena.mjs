@@ -1252,29 +1252,34 @@ export class ArenaClient {
           if (free) return free;
           // ── แผน 0: จัดคลังใหม่ (0x800001f) — ย้ายเฉพาะชิ้นที่บัง ไม่เสียของเลย ──
           // (ทดสอบจริง: server รับ partial layout = เฉพาะ record ชิ้นที่ย้าย; ส่งทั้งกระดาน → -80052)
+          // ของผูกตลาด (noMktInst) ขายไม่ได้ทั้งตลาด/NPC แต่ย้ายได้ → อย่าล็อก: มันคือตัวกินที่ถาวร ขยับออกเป็นทางเดียว
           if (!repackTried) {
             repackTried = true;
-            const locked = new Set([...noMktInst, ...heldInst]);
+            const locked = new Set(heldInst);
             for (const it of st.live.values()) if (pendingItems.has(it.item) || protectItems.has(it.item)) locked.add(String(it.instanceId));
-            const pk = st.repackPlan(w, h, locked);
+            const sellable = (it) => !st.parents.has(String(it.instanceId)) && (mktValue(it) !== null || liqValue(it) !== null); // ชิ้นขยับไม่ได้แต่ขายออกได้ → แผนผสม ย้ายเท่าที่ย้ายได้ เหลือขายเฉพาะชิ้นติด
+            const pk = st.repackPlan(w, h, locked, sellable);
             if (pk) {
               try {
-                const res = await this.requestWithReconnect(CMD.STASH_ARRANGE, stashArrangePayload(pk.moves, []));
-                if (res?.length) { // {f1:{f1:code}} = มีชิ้นย้ายไม่ได้ — ไม่ applyLayout เดา ให้ INV_PUSH(op3) บอกตำแหน่งจริง
-                  const f1 = Wire.fields(res).find((t) => t.number === 1 && t.wire === 2);
-                  const code = f1 ? Number(BigInt.asIntN(64, Wire.number(Wire.fields(f1.bytes), 1))) : 0;
-                  this.log(`[stash] จัดคลังตอบ code ${code}`);
-                } else st.applyLayout(pk.moves); // res ว่าง = สำเร็จ — ใช้ตำแหน่งที่วางไว้เลย (push จะยืนยันอีกที)
-                await new Promise((s) => setTimeout(s, 400)); // รอ INV_PUSH ตำแหน่งใหม่
-                const st2 = syncStash();
-                const pos = st2.findBlock(w, h);
-                if (pos) { this.log(`[stash] จัดคลังเปิดที่ ${tag} แถว ${pos.r} คอลัมน์ ${pos.c} — ย้าย ${pk.moves.length} ชิ้น ไม่ต้องขาย`); return pos; }
-                this.log(`[stash] ย้าย ${pk.moves.length} ชิ้นแล้วยังไม่ได้ที่ ${tag} — เคลียร์ขายต่อ`);
+                if (pk.moves.length) {
+                  const res = await this.requestWithReconnect(CMD.STASH_ARRANGE, stashArrangePayload(pk.moves, []));
+                  if (res?.length) { // {f1:{f1:code}} = มีชิ้นย้ายไม่ได้ — ไม่ applyLayout เดา ให้ INV_PUSH(op3) บอกตำแหน่งจริง
+                    const f1 = Wire.fields(res).find((t) => t.number === 1 && t.wire === 2);
+                    const code = f1 ? Number(BigInt.asIntN(64, Wire.number(Wire.fields(f1.bytes), 1))) : 0;
+                    this.log(`[stash] จัดคลังตอบ code ${code}`);
+                  } else st.applyLayout(pk.moves); // res ว่าง = สำเร็จ — ใช้ตำแหน่งที่วางไว้เลย (push จะยืนยันอีกที)
+                  await new Promise((s) => setTimeout(s, 400)); // รอ INV_PUSH ตำแหน่งใหม่
+                  const st2 = syncStash();
+                  const pos = st2.findBlock(w, h);
+                  if (pos) { this.log(`[stash] จัดคลังเปิดที่ ${tag} แถว ${pos.r} คอลัมน์ ${pos.c} — ย้าย ${pk.moves.length} ชิ้น ไม่ต้องขาย`); return pos; }
+                }
+                if (pk.stuck.length) this.log(`[stash] จัดคลัง: ย้ายออก ${pk.moves.length} ชิ้น — เหลือขายแค่ ${pk.stuck.length} ชิ้นที่ขยับไม่ได้`);
+                else this.log(`[stash] ย้าย ${pk.moves.length} ชิ้นแล้วยังไม่ได้ที่ ${tag} — เคลียร์ขายต่อ`);
               } catch (e) {
                 if (e.stopped) throw e;
                 this.log(`[stash] จัดคลังไม่สำเร็จ: ${e.message} — เคลียร์ขายต่อ`);
               }
-            }
+            } else this.log(`[stash] จัดคลังไม่ได้ — คลังแน่นและของที่ขวางย้าย/ขายไม่ได้ → เคลียร์ขาย`);
           }
           // ── แผน A: ตลาด ──
           const mPlan = mktFull ? null : st.planFreeSimple(w, h, mktValue);
@@ -1686,6 +1691,7 @@ export class ArenaClient {
           }
           for (const g of pendGroups.values()) {
             stop();
+            if (g.insts.every((i) => noMktInst.has(String(i.instanceId)))) continue; // ผูกตลาดถาวร (พิสูจน์แล้ว -81204/NPC ตอบ 0) — ค้างติดคลังไปเลย อย่านับ pending ให้ผลลัพธ์แกว่ง
             const heldP = await sellItems(g.insts, g.item, g.dur, g.cost, g.barter);
             keepPend.push(...heldP);
             for (const h of heldP) heldInst.add(String(h.instId));
@@ -1768,13 +1774,13 @@ export class ArenaClient {
               const mval = mktValue;
               const cap = Math.max(5000, d.profit);
               let mi = 0;
-              const lockedDry = new Set();
-              for (const it of st.live.values()) if (pendingItems.has(it.item) || protectItems.has(it.item) || noMktInst.has(String(it.instanceId))) lockedDry.add(String(it.instanceId));
+              const lockedDry = new Set(); // noMktInst ย้ายได้ (ตรงกับ ensureBlock) — ของผูกคือตัวกินที่ ต้องขยับออก
+              for (const it of st.live.values()) if (pendingItems.has(it.item) || protectItems.has(it.item)) lockedDry.add(String(it.instanceId));
               const tryPlace = (w, h, tag) => {
                 let pos = dry.findBlock(w, h);
-                if (!pos) { // ลองจัดคลังจำลองก่อน (ตรงกับแผน 0 ใน ensureBlock) — ได้ที่โดยไม่ต้องขาย
-                  const pk = dry.repackPlan(w, h, lockedDry);
-                  if (pk) { dry.applyLayout(pk.moves); pos = dry.findBlock(w, h); }
+                if (!pos) { // ลองจัดคลังจำลองก่อน (ตรงกับแผน 0 ใน ensureBlock) — ย้ายเท่าที่ย้ายได้ ชิ้นติดถือว่าขายออก
+                  const pk = dry.repackPlan(w, h, lockedDry, (it) => mval(it) !== null || liqValue(it) !== null);
+                  if (pk) { dry.applyLayout(pk.moves); for (const s of pk.stuck) dry.remove(s.instanceId); pos = dry.findBlock(w, h); }
                 }
                 if (!pos) {
                   const mPlan = dry.planFreeSimple(w, h, mval);

@@ -286,16 +286,21 @@ export class Stash {
 
   // แผนย้ายของแบบ "จัดระเบียบ" (0x800001f — server รับเฉพาะชิ้นที่ย้ายจริง, res ว่าง = สำเร็จ):
   // หา rect w×h ที่ของขวางอยู่ → ถ้าชิ้นที่บังทุกชิ้นรู้ขนาดจริง + ไม่ล็อก → จำลองย้ายไปช่องว่างอื่น
-  // คืน {moves:[{instId,col,row,qty,w,h}], rect:{c,r}} หรือ null — ย้ายน้อยสุด (ไม่แตะชิ้นที่ไม่จำเป็น)
-  repackPlan(w, h, lockedIds = new Set()) {
+  // คืน {moves:[{instId,col,row,qty,w,h}], rect:{c,r}, stuck:[items]} หรือ null — ย้ายน้อยสุด
+  // stuckOk(it): ส่งมา = ยอมรับ rect ที่ปนชิ้นย้ายไม่ได้ (caller ขายออกเอง) — เลือก rect ที่ต้องขายน้อยสุด
+  repackPlan(w, h, lockedIds = new Set(), stuckOk = null) {
     const kSizes = knownSizes();
     const map = this.shadows();
     const movable = (id) => { const it = this.live.get(String(id)); return it && kSizes[it.item] && !lockedIds.has(String(id)); };
+    let best = null;
     for (let r = this.rows - h + 1; r >= 1; r--) for (let c = 1; c + w - 1 <= USABLE_W; c++) {
       if (this.hitsReserved(c, r, w, h)) continue;
       const bl = [...this.blockers(c, r, w, h)];
-      if (!bl.length || !bl.every(movable)) continue; // ว่างอยู่แล้ว=findBlock เจอก่อน / มีชิ้นย้ายไม่ได้ → ข้าม rect นี้
-      const moved = new Set(bl.map(String));
+      if (!bl.length) continue; // ว่างอยู่แล้ว = findBlock เจอก่อน
+      const stuck = bl.filter((id) => !movable(id)).map((id) => this.live.get(String(id)));
+      if (stuck.length && (!stuckOk || stuck.some((it) => !stuckOk(it)))) continue; // มีชิ้นย้าย+ขายไม่ได้ → rect นี้เปิดไม่ได้
+      if (best && (stuck.length > best.stuck.length || (stuck.length === best.stuck.length && bl.length >= best.nbl))) continue;
+      const moved = new Set(bl.filter(movable).map(String));
       // ช่องห้ามวาง = เงาของชิ้นที่ไม่ได้ย้าย + rect เป้าหมาย + reserved
       // (ชิ้นที่ย้ายออกทั้งหมด → เงาเดิมของมันหาย ช่องนั้นว่างได้)
       const forbid = new Set();
@@ -307,7 +312,7 @@ export class Stash {
         for (let y = rr; y < rr + hh; y++) for (let x = cc; x < cc + ww; x++) if (forbid.has(key(x, y))) return false;
         return true;
       };
-      const ms = bl.map((id) => { const it = this.live.get(String(id)); const k = kSizes[it.item]; return { it, w: k[0], h: k[1] }; })
+      const ms = bl.filter(movable).map((id) => { const it = this.live.get(String(id)); const k = kSizes[it.item]; return { it, w: k[0], h: k[1] }; })
         .sort((a, b) => b.w * b.h - a.w * a.h);
       const moves = []; let ok = true;
       for (const m of ms) {
@@ -318,9 +323,12 @@ export class Stash {
         for (let y = at.y; y < at.y + m.h; y++) for (let x = at.x; x < at.x + m.w; x++) forbid.add(key(x, y));
         moves.push({ instId: m.it.instanceId, col: at.x, row: at.y, qty: m.it.count, w: m.w, h: m.h });
       }
-      if (ok) return { moves, rect: { c, r } };
+      if (ok) {
+        best = { moves, rect: { c, r }, stuck, nbl: bl.length };
+        if (!stuck.length) return best; // ย้ายล้วน = ดีสุดแล้ว เลิกหา
+      }
     }
-    return null;
+    return best;
   }
 
   // บันทึกผลย้ายของ (moves จาก repackPlan / push op3) ลงโมเดล — จุดยึดเดิมคงไว้เป็น "ผี"
