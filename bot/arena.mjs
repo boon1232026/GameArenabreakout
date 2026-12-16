@@ -134,7 +134,8 @@ function marketBuyStackPayload(item, qty, price, dur = 0) {
 }
 function decodeBuyStackRes(buf) {
   const f = Wire.fields(buf);
-  return { status: Number(Wire.number(f, 2)), bought: Number(Wire.number(f, 3, 1n)), paid: Number(Wire.number(f, 4)) };
+  // f3 ขาดได้เมื่อ status ล้มเหลว — default ต้องเป็น 0 ไม่งั้นรายงาน "ซื้อได้" มั่ว (จ่าย 0 ของไม่เข้า)
+  return { status: Number(Wire.number(f, 2)), bought: Number(Wire.number(f, 3, 0n)), paid: Number(Wire.number(f, 4)) };
 }
 
 // 0x8f20032 MARKET_BOOK req จริง (pcap 03_35_15 s82): flat {f1:itemId, f2:durability, f3:kind}
@@ -1807,6 +1808,7 @@ export class ArenaClient {
                           const res = decodeBuyStackRes(await this.requestWithReconnect(CMD.MARKET_BUY_STACK,
                             marketBuyStackPayload(b.item, left, low.price + 1)));
                           if (res?.bought) { left -= res.bought; progress = boughtAny = true; }
+                          else if (res && res.status) this.log(`[contacts] ซื้อ ${itemLabel(b.item)}: BUY_STACK status=${res.status}`);
                         } catch (e) { if (e.stopped) throw e; }
                       }
                       if (!progress) { // ซื้อ stack ไม่ได้ (non-fungible) หรือราคาเลยเพดาน → ลอง listing ทีละชิ้น
@@ -1837,7 +1839,7 @@ export class ArenaClient {
                     }
                     syncStash();
                     matsBoughtThisRun += cm?.claimed?.length || 0;
-                    this.log(`[contacts] ซื้อวัตถุดิบ ${buys.map((b) => `${itemLabel(b.item)}×${b.qty}`).join(', ')} จ่าย ${before - money()} koen → รับเมลลงคลัง${cm?.full ? ' (คลังเต็ม — บางชิ้นค้างเมล)' : ''}`);
+                    this.log(`[contacts] ซื้อวัตถุดิบ ${buys.map((b) => `${itemLabel(b.item)}×${b.qty}`).join(', ')} จ่าย ${before - money()} koen → ${cm?.claimed?.length ? 'รับเมลลงคลัง' : 'เมลยังว่าง (ของอาจมาช้า)'}${cm?.full ? ' (คลังเต็ม — บางชิ้นค้างเมล)' : ''}`);
                   }
                   const after = collectMats();
                   mats = after.out; ok = after.complete;
