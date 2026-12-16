@@ -10,10 +10,18 @@
 ## Protocol facts proven from pcaps
 - Contact (สายข่าว) id 3 = ดิค วินสัน (barter shop). `0x80000d3` CONTACT_DETAIL is the real buy/exchange command, never a "detail" query.
 - `0x8f40111` quote (multi-item order book incl. durability), `0x8f40112` quick-buy materials: the client must send the
-  grid position of every unit; items land in the stash immediately.
-- Stash grid is 8 columns wide; INV_PUSH `f27.f5` = total cells. The server only reports item anchors, not sizes —
-  free space is computed conservatively in `bot/stash.mjs`.
+  grid position of every unit; items land in the stash immediately. The position must fit the item's REAL footprint —
+  a 1x1 cell at the grid edge fails with -80061 when the item is larger. Because true sizes are unknown, the bot fills
+  barter mats via normal market buys (BUY_STACK/MARKET_BUY) instead: items arrive in market mail (box 3) and MAIL_CLAIM
+  auto-places them server-side — no positions needed.
+- Stash grid is 8 columns wide; stash size lives in the login payload `f4.f39` ({f2:itemCount, f3:4000, f4:8 cols,
+  f5:totalCells} → rows = f5/8). The server only reports item anchors, not sizes — free space is computed conservatively
+  in `bot/stash.mjs`; `learnFromAnchors` tightens size bounds from gaps between anchors, persisted to bot/item-sizes.json.
 - Stash full: mail claim returns no items + push `0x8100004 {f1:70}`; exchange returns `-80061`.
+  -80061 = generic placement rejection on quickBuy AND exchange — seen in a real pcap where the game client's own
+  exchange right after a successful quickBuy returned -80061 (no room for the reward).
+  Durability lives in slot-meta `slm.f6` (current) / `slm.f7` (max) — sending the wrong durability on sell = -89101,
+  bound item with correct durability = -81204.
 - NPC sell = `0x80000d4` by instId with `f2:2`. `0x8f40bb1` is a ping report, not a sale.
 - Market listing fee (`f8`) is based on npc table `f5` (base); order-book tick = ceil(base/50). See `listingFee` in `bot/arena.mjs`;
   the formula for price > base is a fit, so the sell code retries nearby values on `-80001`.

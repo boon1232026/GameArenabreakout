@@ -30,6 +30,28 @@ export function learnSize(item, w, h) {
   try { fs.writeFileSync(SIZE_FILE, JSON.stringify(s)); } catch {}
 }
 
+// อนุมานขนาดสูงสุดของแต่ละชนิดจากช่องว่างระหว่างจุดยึด (เกมแพ็กของชิดกัน):
+// ชิ้น A ยึด (c,r) — ถ้ามีจุดยึดอื่นที่ (c, r+gap) → A สูง ≤ gap; ถ้าที่ (c+gap, r) → A กว้าง ≤ gap
+// ใช้จุดยึดของทุกชิ้นในคลังหา upper bound แล้วจำไว้ — cap หดจาก 6×6/8×8 → ขนาดใกล้จริง
+export function learnFromAnchors(items) {
+  const grid = items.filter((x) => x.col !== undefined && !(x.container && Number(x.container) !== 0));
+  const s = knownSizes();
+  let changed = false;
+  for (const a of grid) {
+    let wB = 0, hB = 0;
+    for (const b of grid) {
+      if (b === a) continue;
+      if (b.row === a.row && b.col > a.col) wB = wB ? Math.min(wB, b.col - a.col) : b.col - a.col;
+      if (b.col === a.col && b.row > a.row) hB = hB ? Math.min(hB, b.row - a.row) : b.row - a.row;
+    }
+    // เรียนเฉพาะ bound ที่เห็นครบ 2 แกน (มีจุดยึดขวาและล่าง) — bound ครึ่งเดียวอาจใหญ่กว่า heuristic เดิม → cap โตผิด
+    const w = Math.min(wB, 8), h = Math.min(hB, 8);
+    const cur = s[a.item];
+    if (wB && hB && (!cur || cur[0] * cur[1] > w * h)) { s[a.item] = [w, h]; changed = true; }
+  }
+  if (changed) { sizeCache = s; try { fs.writeFileSync(SIZE_FILE, JSON.stringify(s)); } catch {} }
+}
+
 // ขนาดสูงสุดที่เป็นไปได้ตามหมวด (เผื่อไว้กว้าง — ยิ่งกว้างยิ่งปลอดภัย)
 export function sizeCap(item, group) {
   const k = knownSizes()[item];
@@ -75,6 +97,7 @@ export class Stash {
     this.reserved = new Map();  // tag → {c, r, w, h}
     this.parents = new Set();   // instId ที่มีของซ้อนอยู่ข้างใน (แม็กมีกระสุน/ปืนมีชิ้นส่วน) — ขาย NPC ไม่ได้ตรงราคา
     let maxRow = 0;
+    learnFromAnchors(items); // เรียนขนาดจริงจากช่องว่างระหว่างจุดยึดก่อนสร้าง cap
     for (const x of items) {
       if (x.container && Number(x.container) > 1) this.parents.add(String(x.container));
       if (x.col === undefined || (x.container && Number(x.container) !== 0)) continue;
