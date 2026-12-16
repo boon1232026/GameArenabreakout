@@ -1053,6 +1053,7 @@ export class ArenaClient {
       const noMktInstFile = 'bot/no-market-inst.json';
       try { for (const id of JSON.parse(fs.readFileSync(noMktInstFile, 'utf8'))) noMktInst.add(String(id)); } catch {}
       const saveNoMktInst = () => { try { fs.writeFileSync(noMktInstFile, JSON.stringify([...noMktInst])); } catch {} };
+      const mktSkip = new Set(); // instId ที่ลองลงตลาดแล้วล้มในรอบนี้ (ทุก code) — ไม่เลือกมาเคลียร์ที่ซ้ำจนจบ batch
       const liqSold = [];             // ของที่ขาย NPC เพื่อเปิดที่ (รายงานใน dashboard)
       const stashRows = () => {
         const buf = pushBuf();
@@ -1101,7 +1102,7 @@ export class ArenaClient {
       };
       // ของขวางสำหรับแผน "ลงตลาด" — ได้ทุกหมวดที่ตลาดรับ (เกราะ/ปืน/ชิ้นส่วนด้วย) ยกเว้นยา ของล็อก ของผูก ของที่เคยโดนปฏิเสธ
       const mktValue = (it) => {
-        if (it.item === MARKET_KIND || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || noMktInst.has(String(it.instanceId)) || noMktIds.has(it.item)) return null;
+        if (it.item === MARKET_KIND || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || noMktInst.has(String(it.instanceId)) || mktSkip.has(String(it.instanceId)) || noMktIds.has(it.item)) return null;
         return vendorUnitPrice(npcTab, it.item) * it.count || 1;
       };
       // เคลียร์ที่ด้วยการลงขายตลาด — ของถูกหักออกจากคลังทันที (เงินมาทางเมลทีหลัง) จึงได้ช่องว่างจริง
@@ -1185,7 +1186,7 @@ export class ArenaClient {
               let r2 = { paid: 0, err: '' };
               try { r2 = await liqViaMarket(it); } catch (e) { if (e.stopped) throw e; r2.err = e.message; }
               if (r2.paid > 0) { st.remove(it.instanceId); mN++; mGot += r2.paid; liqSold.push({ item: it.item, value: r2.paid, qty: it.count, via: 'market', liq: true, cost: vendorUnitPrice(npcTab, it.item) * it.count }); }
-              else { if (r2.lock) { noMktInst.add(String(it.instanceId)); saveNoMktInst(); } failed++; this.log(`[stash] ตลาดไม่รับ ${itemLabel(it.item)}×${it.count}: ${r2.err || '—'}`); }
+              else { mktSkip.add(String(it.instanceId)); if (r2.lock) { noMktInst.add(String(it.instanceId)); saveNoMktInst(); } failed++; this.log(`[stash] ตลาดไม่รับ ${itemLabel(it.item)}×${it.count}: ${r2.err || '—'}`); }
             }
             if (mN) this.log(`[stash] เคลียร์ที่ ${tag}: ลงตลาด ${mN} ชิ้น ~+${mGot} koen`);
             if (!failed) continue; // ขายครบ → รอบถัดไป findBlock น่าจะเจอ
