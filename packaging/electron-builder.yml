@@ -12,6 +12,7 @@ extraResources:
     filter:
       - "**/*.mjs"
       - "items.json"
+      - "mobilenet_v3_small.tflite"
 win:
   icon: packaging/icon.png
   target:

@@ -14,7 +14,7 @@ function ensureBotDir() {
   const dest = path.join(app.getPath('userData'), 'bot');
   fs.mkdirSync(dest, { recursive: true });
   for (const f of fs.readdirSync(src)) {
-    if (!f.endsWith('.mjs') && f !== 'items.json') continue;
+    if (!f.endsWith('.mjs') && f !== 'items.json' && f !== 'mobilenet_v3_small.tflite') continue;
     fs.copyFileSync(path.join(src, f), path.join(dest, f));
   }
   return dest;

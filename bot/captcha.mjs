@@ -16,7 +16,33 @@ import * as Grid from './image_grid.mjs';
 const APPID = '188901320';
 const PORT = 8790;
 const CDP_PORT = 9333;
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME_CANDIDATES = {
+  darwin: [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ],
+  win32: [
+    path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || 'C:\\Users\\Public', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft\\Edge\\Application\\msedge.exe'),
+    path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft\\Edge\\Application\\msedge.exe'),
+  ],
+  linux: ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge'],
+};
+const CHROME = (() => {
+  const cands = CHROME_CANDIDATES[process.platform] || CHROME_CANDIDATES.linux;
+  for (const p of cands) {
+    if (!p.includes('/') && !p.includes('\\')) return p; // ชื่อล้วน → ให้ PATH หาเอง
+    try { if (fs.existsSync(p)) return p; } catch {}
+  }
+  return cands[0];
+})();
+const openUrl = (url) => {
+  const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+  exec(cmd);
+};
 const PROFILE = path.join(os.tmpdir(), 'ab-captcha-chrome');
 const DBG = process.env.AB_CAPTCHA_DEBUG === '1';
 
@@ -183,6 +209,7 @@ async function waitCdpTarget(url, timeoutMs = 15000) {
 
 async function launchChrome(url) {
   if (chromeProc && chromeProc.exitCode === null) return; // already up
+  if ((CHROME.includes('/') || CHROME.includes('\\')) && !fs.existsSync(CHROME)) throw new Error(`ไม่พบ browser: ${CHROME}`);
   chromeProc = spawn(CHROME, [
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${PROFILE}`,
@@ -250,6 +277,7 @@ async function fetchSprite(url) {
   const buf = await fetchRaw(url);
   const tmp = path.join(os.tmpdir(), `ab-sprite-${Date.now()}`);
   fs.writeFileSync(tmp, buf);
+  if (process.platform !== 'darwin') { fs.unlinkSync(tmp); throw new Error('auto-solver รองรับเฉพาะ macOS (ต้องใช้ sips)'); }
   const { execSync } = await import('node:child_process');
   execSync(`sips -s format png "${tmp}" --out "${tmp}.png"`, { stdio: 'ignore' });
   const png = fs.readFileSync(`${tmp}.png`);
@@ -554,7 +582,7 @@ export function solveCaptcha(timeoutMs = 180000) {
       cdp.close();
     } catch (e) {
       console.log(`[captcha] auto-solver ใช้ไม่ได้ (${e.message}) — fallback เปิด browser ปกติ`);
-      exec(`open ${url}`);
+      openUrl(url);
     }
   })();
   return new Promise((resolve, reject) => {
