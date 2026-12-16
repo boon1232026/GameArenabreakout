@@ -1618,113 +1618,121 @@ export class ArenaClient {
               stop();
               if (dealsDone >= (opts.contacts.maxBarter ?? 5)) break;
               if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลราคาประเมินต่อรอบ`); continue; } // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
-              const bal = money();
-              if (d.matCost * 1.1 > bal) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เงินไม่พอ (ต้องใช้ ~${d.matCost}, มี ${bal})`); continue; }
-              protectItems.clear();
-              for (const cc of d.costs) if (cc.item !== MARKET_KIND) protectItems.add(cc.item);
-              let mats = null, ok = false;
-              for (const dflt of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 3]]) {
-                // วัตถุดิบที่มีอยู่แล้วในคลัง + รายการที่ต้องซื้อ
-                const st = syncStash();
-                if (!(await canPlaceAll(d, dflt))) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: จำลองคลังแล้ววางไม่ครบ (${dflt[0]}×${dflt[1]})`); break; }
-                mats = [];
-                const used = new Set(), buys = [], places = [], tags = [];
-                let space = true, unknownSize = false;
-                for (const cc of d.costs) {
-                  if (cc.item === MARKET_KIND) continue;
-                  let left = cc.qty;
-                  for (const m of st.live.values()) {
-                    if (left <= 0) break;
-                    const id = String(m.instanceId);
-                    if (m.item !== cc.item || used.has(id)) continue;
-                    const take = Math.min(left, m.count);
-                    mats.push({ instId: m.instanceId, itemId: cc.item, qty: take });
-                    used.add(id); left -= take;
+              for (let rep = 0; rep < 8; rep++) { // วนกดแลกซ้ำจนครบสิทธิ์ — เซิร์ฟเวอร์ตอบ error (เช่น -80600) เมื่อของในดีลหมด
+                stop();
+                if (rep && (rewardNoMkt.has(d.item) || mktFull)) break; // ของรางวัลผูก / ช่องขายเต็ม → อย่าตุนเพิ่ม
+                const bal = money();
+                if (d.matCost * 1.1 > bal) {
+                  if (!rep) this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เงินไม่พอ (ต้องใช้ ~${d.matCost}, มี ${bal})`);
+                  break;
+                }
+                protectItems.clear();
+                for (const cc of d.costs) if (cc.item !== MARKET_KIND) protectItems.add(cc.item);
+                let mats = null, ok = false;
+                for (const dflt of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 3]]) {
+                  // วัตถุดิบที่มีอยู่แล้วในคลัง + รายการที่ต้องซื้อ
+                  const st = syncStash();
+                  if (!(await canPlaceAll(d, dflt))) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: จำลองคลังแล้ววางไม่ครบ (${dflt[0]}×${dflt[1]})`); break; }
+                  mats = [];
+                  const used = new Set(), buys = [], places = [], tags = [];
+                  let space = true, unknownSize = false;
+                  for (const cc of d.costs) {
+                    if (cc.item === MARKET_KIND) continue;
+                    let left = cc.qty;
+                    for (const m of st.live.values()) {
+                      if (left <= 0) break;
+                      const id = String(m.instanceId);
+                      if (m.item !== cc.item || used.has(id)) continue;
+                      const take = Math.min(left, m.count);
+                      mats.push({ instId: m.instanceId, itemId: cc.item, qty: take });
+                      used.add(id); left -= take;
+                    }
+                    if (left <= 0) continue;
+                    const f = fillCost(cc.item, left);
+                    if (!f) { space = false; break; }
+                    buys.push({ item: cc.item, qty: left, maxPrice: Math.ceil(f.top * 1.1) }); // เกมจริงตั้งเพดาน = ราคา ×1.1
+                    const known = knownSizes()[cc.item];
+                    if (!known) unknownSize = true;
+                    const [w, h] = known || dflt; // ไม่รู้ขนาดชิ้น → จองบล็อกเผื่อ (วางมุมซ้ายบน ไม่หมุน)
+                    for (let i = 0; i < left && space; i++) {
+                      const pos = await ensureBlock(w, h, `วางวัตถุดิบ ${itemLabel(cc.item)}`, Math.max(5000, d.profit));
+                      if (!pos) { space = false; break; }
+                      const tag = `mat:${cc.item}:${i}:${pos.c},${pos.r}`;
+                      syncStash().reserve(tag, pos.c, pos.r, w, h);
+                      tags.push(tag);
+                      places.push({ item: cc.item, col: pos.c, row: pos.r, rot: 0 });
+                    }
+                    if (!space) break;
                   }
-                  if (left <= 0) continue;
-                  const f = fillCost(cc.item, left);
-                  if (!f) { space = false; break; }
-                  buys.push({ item: cc.item, qty: left, maxPrice: Math.ceil(f.top * 1.1) }); // เกมจริงตั้งเพดาน = ราคา ×1.1
-                  const known = knownSizes()[cc.item];
-                  if (!known) unknownSize = true;
-                  const [w, h] = known || dflt; // ไม่รู้ขนาดชิ้น → จองบล็อกเผื่อ (วางมุมซ้ายบน ไม่หมุน)
-                  for (let i = 0; i < left && space; i++) {
-                    const pos = await ensureBlock(w, h, `วางวัตถุดิบ ${itemLabel(cc.item)}`, Math.max(5000, d.profit));
-                    if (!pos) { space = false; break; }
-                    const tag = `mat:${cc.item}:${i}:${pos.c},${pos.r}`;
-                    syncStash().reserve(tag, pos.c, pos.r, w, h);
-                    tags.push(tag);
-                    places.push({ item: cc.item, col: pos.c, row: pos.r, rot: 0 });
+                  const releaseAll = () => { for (const t of tags) syncStash().release(t); };
+                  if (!space) { releaseAll(); this.log(`[contacts] ข้าม ${itemLabel(d.item)}: หาที่วางวัตถุดิบไม่ได้`); break; }
+                  if (!buys.length) { ok = true; break; }
+                  const need = buys.reduce((s, b) => s + b.qty, 0);
+                  const before = money();
+                  let got = [], code = 0, errMsg = '';
+                  try {
+                    const res = await this.requestWithReconnect(CMD.MARKET_QUICK_BUY, quickBuyPayload(buys, places));
+                    got = decodePushItems(res).filter((x) => x.item && x.instanceId > 0n);
+                    code = rpcCode(res);
+                  } catch (e) { if (e.stopped) throw e; errMsg = e.message; }
+                  await new Promise((r2) => setTimeout(r2, 400));
+                  syncStash(); // push ของที่ซื้อ → จับคู่กับบล็อกที่จองไว้ตามพิกัด
+                  releaseAll();
+                  matsBoughtThisRun += got.length;
+                  if (got.length >= need) {
+                    for (const g of got) mats.push({ instId: g.instanceId, itemId: g.item, qty: g.count });
+                    for (const b of buys) if (!knownSizes()[b.item]) learnSize(b.item, dflt[0], dflt[1]); // วางในบล็อกนี้ได้ = ขนาดไม่เกินนี้
+                    this.log(`[contacts] เติมวัตถุดิบ ${buys.map((b) => `${itemLabel(b.item)}×${b.qty}`).join(', ')} จ่าย ${before - money()} koen → ลงคลังทันที`);
+                    ok = true; break;
                   }
-                  if (!space) break;
+                  const pxHint = code === -80061 ? ` | ราคาตลาดตอนนี้: ${buys.map((b) => { const lv = levelsOf(b.item)[0]; return `${itemLabel(b.item)}@${lv ? lv.price : '—'} (เพดาน ${b.maxPrice})`; }).join(', ')}` : '';
+                  this.log(`[contacts] เติมวัตถุดิบของ ${itemLabel(d.item)} ไม่สำเร็จ (ได้ ${got.length}/${need}${code ? `, code ${code}` : ''}${errMsg ? `, ${errMsg}` : ''})${pxHint}${unknownSize ? ` — ลองจองที่ ${dflt[0]}×${dflt[1]} แล้วไม่พอดี` : ''}`);
+                  if (code === -80061) { // พิกัดที่โดนปฏิเสธ = ช่องว่างปลอม → จำไว้ไม่ส่งซ้ำ + dump เปรียบเทียบ
+                    for (const p of places) badCells.add(p.col + ',' + p.row);
+                    const stDbg = syncStash();
+                    const free = [];
+                    const map = stDbg.shadows();
+                    for (let y = 1; y <= stDbg.rows; y++) for (let x = 1; x <= 8; x++)
+                      if (!map.has(x + ',' + y) && !stDbg.hitsReserved(x, y, 1, 1)) free.push(`${x},${y}`);
+                    this.log(`[stash] โมเดลเห็นว่าง ${free.length} ช่อง: ${free.slice(0, 40).join(' | ')}${free.length > 40 ? ' …' : ''} — ส่งไป: ${places.map((p) => `${p.item}@${p.col},${p.row}`).join(' | ')}`);
+                  }
+                  if (!unknownSize || got.length) break; // ได้มาบางส่วน → ไม่ซื้อซ้ำ (ของค้างคลังไว้ใช้รอบหน้า)
                 }
-                const releaseAll = () => { for (const t of tags) syncStash().release(t); };
-                if (!space) { releaseAll(); this.log(`[contacts] ข้าม ${itemLabel(d.item)}: หาที่วางวัตถุดิบไม่ได้`); break; }
-                if (!buys.length) { ok = true; break; }
-                const need = buys.reduce((s, b) => s + b.qty, 0);
-                const before = money();
-                let got = [], code = 0, errMsg = '';
-                try {
-                  const res = await this.requestWithReconnect(CMD.MARKET_QUICK_BUY, quickBuyPayload(buys, places));
-                  got = decodePushItems(res).filter((x) => x.item && x.instanceId > 0n);
-                  code = rpcCode(res);
-                } catch (e) { if (e.stopped) throw e; errMsg = e.message; }
-                await new Promise((r2) => setTimeout(r2, 400));
-                syncStash(); // push ของที่ซื้อ → จับคู่กับบล็อกที่จองไว้ตามพิกัด
-                releaseAll();
-                matsBoughtThisRun += got.length;
-                if (got.length >= need) {
-                  for (const g of got) mats.push({ instId: g.instanceId, itemId: g.item, qty: g.count });
-                  for (const b of buys) if (!knownSizes()[b.item]) learnSize(b.item, dflt[0], dflt[1]); // วางในบล็อกนี้ได้ = ขนาดไม่เกินนี้
-                  this.log(`[contacts] เติมวัตถุดิบ ${buys.map((b) => `${itemLabel(b.item)}×${b.qty}`).join(', ')} จ่าย ${before - money()} koen → ลงคลังทันที`);
-                  ok = true; break;
-                }
-                const pxHint = code === -80061 ? ` | ราคาตลาดตอนนี้: ${buys.map((b) => { const lv = levelsOf(b.item)[0]; return `${itemLabel(b.item)}@${lv ? lv.price : '—'} (เพดาน ${b.maxPrice})`; }).join(', ')}` : '';
-                this.log(`[contacts] เติมวัตถุดิบของ ${itemLabel(d.item)} ไม่สำเร็จ (ได้ ${got.length}/${need}${code ? `, code ${code}` : ''}${errMsg ? `, ${errMsg}` : ''})${pxHint}${unknownSize ? ` — ลองจองที่ ${dflt[0]}×${dflt[1]} แล้วไม่พอดี` : ''}`);
-                if (code === -80061) { // พิกัดที่โดนปฏิเสธ = ช่องว่างปลอม → จำไว้ไม่ส่งซ้ำ + dump เปรียบเทียบ
-                  for (const p of places) badCells.add(p.col + ',' + p.row);
-                  const stDbg = syncStash();
-                  const free = [];
-                  const map = stDbg.shadows();
-                  for (let y = 1; y <= stDbg.rows; y++) for (let x = 1; x <= 8; x++)
-                    if (!map.has(x + ',' + y) && !stDbg.hitsReserved(x, y, 1, 1)) free.push(`${x},${y}`);
-                  this.log(`[stash] โมเดลเห็นว่าง ${free.length} ช่อง: ${free.slice(0, 40).join(' | ')}${free.length > 40 ? ' …' : ''} — ส่งไป: ${places.map((p) => `${p.item}@${p.col},${p.row}`).join(' | ')}`);
-                }
-                if (!unknownSize || got.length) break; // ได้มาบางส่วน → ไม่ซื้อซ้ำ (ของค้างคลังไว้ใช้รอบหน้า)
-              }
-              if (!ok) continue;
-              dealsDone++;
-              if (d.est) estDone++;
+                if (!ok) break;
+                if (!rep) { dealsDone++; if (d.est) estDone++; }
 
-              // แลก — -80061 = ไม่มีที่วางของรางวัล → เคลียร์ที่แล้วลองอีกครั้ง
-              let ex = null;
-              for (let attempt = 0; attempt < 3; attempt++) {
-                try {
-                  ex = decodeContactExchange(await this.requestWithReconnect(CMD.CONTACT_DETAIL, contactExchangePayload(d.shopId, mats)));
-                } catch (e) { if (e.stopped) throw e; ex = { error: e.message, items: [] }; }
-                if (ex.error !== -80061) break;
-                const [w, h] = attempt ? [STASH_W, 4] : rewardBlock(d.item, d.itemQty, itemGroup.get(d.item));
-                this.log(`[contacts] แลก ${itemLabel(d.item)}: คลังไม่มีที่วางของรางวัล (-80061) → เคลียร์ที่ ${w}×${h}`);
-                if (!(await ensureBlock(w, h, `ของรางวัล ${itemLabel(d.item)}`, Math.max(5000, d.profit)))) break;
-              }
-              if (ex.error || !ex.items.length) {
-                this.log(`[contacts] แลก ${itemLabel(d.item)} (shopId ${d.shopId}) ไม่สำเร็จ: code ${ex.error ?? 'ไม่มีของ'} — วัตถุดิบยังอยู่ในคลัง`);
-                continue;
-              }
-              await new Promise((r2) => setTimeout(r2, 300));
-              syncStash();
-              const dur = ex.items[0].dur || 0;
-              if (dur && durOf[d.item] !== dur) { durOf[d.item] = dur; try { fs.writeFileSync(durFile, JSON.stringify(durOf)); } catch {} }
-              const gotQty = ex.items.reduce((s, x) => s + x.count, 0);
-              r.contacts.bought.push({ item: d.item, paid: d.matCost, sellAt: d.sellAt, mktLow: d.mktLow, cname: cName(d.cid) + '(แลก)', qty: gotQty, unbound: true });
-              this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)} → ลงขายตลาด`);
-              const held = await sellItems(ex.items, d.item, dur, d.matCost, true);
-              keepPend.push(...held);
-              if (held.length) { // ของรางวัลค้างขาย = ตลาดไม่รับ → นับมูลค่าที่ขายได้จริง (ราคา NPC) ไม่ใช่ราคาตลาด
-                const b = r.contacts.bought[r.contacts.bought.length - 1];
-                const hq = held.reduce((s, x) => s + (x.count || 1), 0);
-                b.sellAt = Math.round(((gotQty - hq) * d.sellAt + hq * vendorUnitPrice(npcT, d.item)) / gotQty);
-                b.held = hq;
+                // แลก — -80061 = ไม่มีที่วางของรางวัล → เคลียร์ที่แล้วลองอีกครั้ง
+                let ex = null;
+                for (let attempt = 0; attempt < 3; attempt++) {
+                  try {
+                    ex = decodeContactExchange(await this.requestWithReconnect(CMD.CONTACT_DETAIL, contactExchangePayload(d.shopId, mats)));
+                  } catch (e) { if (e.stopped) throw e; ex = { error: e.message, items: [] }; }
+                  if (ex.error !== -80061) break;
+                  const [w, h] = attempt ? [STASH_W, 4] : rewardBlock(d.item, d.itemQty, itemGroup.get(d.item));
+                  this.log(`[contacts] แลก ${itemLabel(d.item)}: คลังไม่มีที่วางของรางวัล (-80061) → เคลียร์ที่ ${w}×${h}`);
+                  if (!(await ensureBlock(w, h, `ของรางวัล ${itemLabel(d.item)}`, Math.max(5000, d.profit)))) break;
+                }
+                if (ex.error || !ex.items.length) {
+                  this.log(rep
+                    ? `[contacts] ${itemLabel(d.item)}: สิทธิ์แลกหมดหลังทำ ${rep} ครั้ง (code ${ex.error ?? 'ไม่มีของ'})`
+                    : `[contacts] แลก ${itemLabel(d.item)} (shopId ${d.shopId}) ไม่สำเร็จ: code ${ex.error ?? 'ไม่มีของ'} — วัตถุดิบยังอยู่ในคลัง`);
+                  break;
+                }
+                await new Promise((r2) => setTimeout(r2, 300));
+                syncStash();
+                const dur = ex.items[0].dur || 0;
+                if (dur && durOf[d.item] !== dur) { durOf[d.item] = dur; try { fs.writeFileSync(durFile, JSON.stringify(durOf)); } catch {} }
+                const gotQty = ex.items.reduce((s, x) => s + x.count, 0);
+                r.contacts.bought.push({ item: d.item, paid: d.matCost, sellAt: d.sellAt, mktLow: d.mktLow, cname: cName(d.cid) + '(แลก)', qty: gotQty, unbound: true });
+                this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)}${rep ? ` (รอบที่ ${rep + 1})` : ''} → ลงขายตลาด`);
+                const held = await sellItems(ex.items, d.item, dur, d.matCost, true);
+                keepPend.push(...held);
+                if (held.length) { // ของรางวัลค้างขาย = ตลาดไม่รับ → นับมูลค่าที่ขายได้จริง (ราคา NPC) ไม่ใช่ราคาตลาด
+                  const b = r.contacts.bought[r.contacts.bought.length - 1];
+                  const hq = held.reduce((s, x) => s + (x.count || 1), 0);
+                  b.sellAt = Math.round(((gotQty - hq) * d.sellAt + hq * vendorUnitPrice(npcT, d.item)) / gotQty);
+                  b.held = hq;
+                }
               }
             }
           }
