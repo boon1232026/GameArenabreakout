@@ -1054,6 +1054,12 @@ export class ArenaClient {
       try { for (const id of JSON.parse(fs.readFileSync(noMktInstFile, 'utf8'))) noMktInst.add(String(id)); } catch {}
       const saveNoMktInst = () => { try { fs.writeFileSync(noMktInstFile, JSON.stringify([...noMktInst])); } catch {} };
       const mktSkip = new Set(); // instId ที่ลองลงตลาดแล้วล้มในรอบนี้ (ทุก code) — ไม่เลือกมาเคลียร์ที่ซ้ำจนจบ batch
+      // ชนิดที่ของแลกจากสายข่าวเคยโดนตลาดปฏิเสธ (ผูก -81204/-89113) บนบัญชีนี้ → ประเมินดีลต่อไปด้วยราคา NPC
+      const rewardNoMktFile = 'bot/no-market-reward.json';
+      let rewardNoMktAll = {};
+      try { rewardNoMktAll = JSON.parse(fs.readFileSync(rewardNoMktFile, 'utf8')); } catch {}
+      const rewardNoMkt = new Set(rewardNoMktAll[email] || []);
+      const saveRewardNoMkt = () => { rewardNoMktAll[email] = [...rewardNoMkt]; try { fs.writeFileSync(rewardNoMktFile, JSON.stringify(rewardNoMktAll)); } catch {} };
       const liqSold = [];             // ของที่ขาย NPC เพื่อเปิดที่ (รายงานใน dashboard)
       const stashRows = () => {
         const buf = pushBuf();
@@ -1387,7 +1393,7 @@ export class ArenaClient {
           try { Object.assign(durOf, JSON.parse(fs.readFileSync(durFile, 'utf8'))); } catch {}
 
           // ลงขายตลาดแบบเกมจริง: MARKET_BOOK(item,dur) → ราคาถูกสุด −1 → MARKET_SELL (dur + ค่าลงขาย)
-          const sellOnMarket = async (insts, item, dur, cost) => {
+          const sellOnMarket = async (insts, item, dur, cost, fromBarter = false) => {
             const qty = insts.reduce((s, i) => s + i.count, 0);
             let px = 0, tick = 0;
             try {
@@ -1426,6 +1432,7 @@ export class ArenaClient {
                     ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, marketSellStackPayload(insts[0].instanceId, item, qty, px, qty, 1, dur, 0, fee))
                     : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload(insts, item, px, dur, 0, fee)));
                   for (const i of insts) syncStash().remove(i.instanceId);
+                  if (rewardNoMkt.delete(item)) saveRewardNoMkt(); // ขายได้จริง → ชนิดนี้ไม่ผูกแล้ว แก้ตัวเอง
                   r.contacts.sold.push({ item, price: px, qty, via: 'market', cost });
                   this.log(`[sell] ลงตลาด ${item} ×${qty} @${px} (ค่าลงขาย ${fee}${dlt ? `, สูตรคำนวณได้ ${fee0}` : ''}${dur ? `, ทนทาน ${dur}` : ''}) ทุน ${cost} → คาดกำไร ~${Math.floor(px * qty * 0.93) - fee - cost}`);
                   try { fs.appendFileSync('bot/fee-log.jsonl', JSON.stringify({ item, px, qty, dur, base, tick, fee, fee0 }) + '\n'); } catch {}
@@ -1436,6 +1443,9 @@ export class ArenaClient {
                   if (lastCode === -81204 || lastCode === -89113 || lastCode === -89120) { // ชิ้นผูก/ล็อก — จด instId เท่านั้น ชนิดเดียวกันชิ้นอื่นอาจขายได้ (เช่น ของแลกดิค)
                     for (const i of insts) noMktInst.add(String(i.instanceId));
                     saveNoMktInst();
+                    if (fromBarter && lastCode !== -89120) { // ของแลกสดโดนปฏิเสธ = ชนิดนี้อาจผูกตั้งแต่แลก → จำไว้ประเมินดีลด้วยราคา NPC
+                      rewardNoMkt.add(item); saveRewardNoMkt();
+                    }
                   }
                   if (lastCode === -81206) mktFull = true; // ช่องขายเต็ม → เก็บของไว้ อย่ายิงตลาดต่อรอบนี้
                   if (lastCode !== -80001) break; // -80001 = ค่าพารามิเตอร์ไม่ตรง (น่าจะค่าลงขาย) → ลองค่าใกล้เคียง
@@ -1471,7 +1481,7 @@ export class ArenaClient {
             }
             return false;
           };
-          const sellItems = async (items, item, dur, cost) => {
+          const sellItems = async (items, item, dur, cost, fromBarter = false) => {
             const is202 = Math.floor(item / 1e6) === 202; // กระสุน: ทุกกองต้องผ่าน SELL_STACK แม้ count=1
             const singles = items.filter((i) => i.count === 1 && !is202), stacks = items.filter((i) => i.count > 1 || is202);
             const total = items.reduce((s, i) => s + i.count, 0) || 1;
@@ -1484,7 +1494,7 @@ export class ArenaClient {
               const sold = mktFull ? false // ช่องขายเต็ม → เก็บเข้า pending ขายรอบหน้า ไม่ไหล NPC
                 : (is202 && n <= 10) ? await sellViaNpc(g, item, costN) // กระสุน ≤10 นัด — ตลาดไม่รับตามกฎเกม
                 : instsLock(g) ? await sellViaNpc(g, item, costN) // รู้แล้วว่าชิ้นผูก → ขาย NPC เลย ไม่ลองตลาดซ้ำ
-                : (await sellOnMarket(g, item, dur, costN)) || (instsLock(g) && await sellViaNpc(g, item, costN)); // โดนผูกระหว่างทาง → NPC
+                : (await sellOnMarket(g, item, dur, costN, fromBarter)) || (instsLock(g) && await sellViaNpc(g, item, costN)); // โดนผูกระหว่างทาง → NPC
               if (!sold) failed.push(...g.map((i) => ({ instId: String(i.instanceId), item, dur, count: i.count, cost: Math.round(cost * i.count / total) })));
             }
             return failed;
@@ -1543,11 +1553,12 @@ export class ArenaClient {
               if (!ok || matCost <= 0) continue;
               const npc = npcT.get(b.item) || {};
               const low = levelsOf(b.item)[0]?.price || 0;
-              const unit = low ? low - cUnder : Math.floor((npc.mid || npc.ref || 0) * 0.9); // ไม่มีราคาสด → ประเมินจากราคากลาง (est)
+              const rNoMkt = rewardNoMkt.has(b.item); // ของแลกชนิดนี้เคยโดนตลาดปฏิเสธบนบัญชีนี้ → ขายได้แค่ NPC
+              const unit = rNoMkt ? vendorUnitPrice(npcT, b.item) : (low ? low - cUnder : Math.floor((npc.mid || npc.ref || 0) * 0.9)); // ไม่มีราคาสด → ประเมินจากราคากลาง (est)
               if (unit <= 0) continue;
-              const net = Math.floor(unit * b.itemQty * 0.93) - listingFee(npc.vendor || 0, unit, b.itemQty);
+              const net = rNoMkt ? unit * b.itemQty : Math.floor(unit * b.itemQty * 0.93) - listingFee(npc.vendor || 0, unit, b.itemQty);
               const profit = net - matCost;
-              deals.push({ ...b, matCost, sellAt: unit, mktLow: low, profit, margin: profit / matCost * 100, est: !low });
+              deals.push({ ...b, matCost, sellAt: unit, mktLow: low, profit, margin: profit / matCost * 100, est: !low && !rNoMkt, npc: rNoMkt });
             }
             deals.sort((a, b) => b.profit - a.profit);
             const good = deals.filter((d) => d.profit > 0 && d.margin >= (d.est ? Math.max(cMargin, 30) : cMargin)); // ราคาประเมิน → ต้องเผื่อกำไรมากกว่า
@@ -1561,7 +1572,7 @@ export class ArenaClient {
             const bad = deals.filter((d) => !good.includes(d));
             const dealHead = `[tbl] ไอเท็ม | จำนวน | ทุน~ | ขาย | กำไร | %`;
             const dealLine = (d) =>
-              `[tbl] ${itemLabel(d.item)} | ×${d.itemQty} | ${d.matCost.toLocaleString()} | ${(d.sellAt * d.itemQty).toLocaleString()} | ${d.profit >= 0 ? '+' : ''}${d.profit.toLocaleString()} | ${d.margin.toFixed(0)}%${d.est ? '≈' : ''}`;
+              `[tbl] ${itemLabel(d.item)} | ×${d.itemQty} | ${d.matCost.toLocaleString()} | ${(d.sellAt * d.itemQty).toLocaleString()} | ${d.profit >= 0 ? '+' : ''}${d.profit.toLocaleString()} | ${d.margin.toFixed(0)}%${d.est ? '≈' : ''}${d.npc ? '→NPC' : ''}`;
             this.log(`[contacts] ดีลที่จะทำ ${good.length}/${deals.length} (กำไร ≥${cMargin}%${good.some((d) => d.est) ? ', ต้อง ≥30% ถ้าราคาประเมิน' : ''}):`);
             if (good.length) this.log(dealHead + '\n' + good.map(dealLine).join('\n'));
             if (bad.length) this.log(`[contacts] ไม่ทำ — ขาดทุน/กำไรต่ำ ${bad.length} ดีล:\n` + dealHead + '\n' + bad.map(dealLine).join('\n'));
@@ -1705,7 +1716,7 @@ export class ArenaClient {
               const gotQty = ex.items.reduce((s, x) => s + x.count, 0);
               r.contacts.bought.push({ item: d.item, paid: d.matCost, sellAt: d.sellAt, mktLow: d.mktLow, cname: cName(d.cid) + '(แลก)', qty: gotQty, unbound: true });
               this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)} → ลงขายตลาด`);
-              keepPend.push(...await sellItems(ex.items, d.item, dur, d.matCost));
+              keepPend.push(...await sellItems(ex.items, d.item, dur, d.matCost, true));
             }
           }
           if (liqSold.length) {
