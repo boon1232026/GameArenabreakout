@@ -1066,13 +1066,12 @@ export class ArenaClient {
       if (!Array.isArray(rewardNoMktAll)) rewardNoMktAll = Object.values(rewardNoMktAll).flat(); // รูปแบบเก่าแยกต่อบัญชี → รวม
       const rewardNoMkt = new Set(rewardNoMktAll);
       const saveRewardNoMkt = () => { try { fs.writeFileSync(rewardNoMktFile, JSON.stringify([...rewardNoMkt])); } catch {} };
-      // ชนิดของรางวัลที่ "ของแลก" เคยขายตลาดสำเร็จจริง — ชนิดที่ยังไม่เคยพิสูจน์อาจผูกตลาด → จำกัดทุนลอง
+      // ชนิดของรางวัลที่ "ของแลก" เคยขายตลาดสำเร็จจริง — แลกได้เฉพาะชนิดในนี้เท่านั้น (กฎผู้ใช้: ไม่เอาขาดทุน ไม่เสี่ยงชนิดที่ยังไม่พิสูจน์)
       const rewardOkFile = 'bot/market-ok-reward.json';
       let rewardOkAll = [];
       try { rewardOkAll = JSON.parse(fs.readFileSync(rewardOkFile, 'utf8')); } catch {}
-      const rewardOk = new Set([...(Array.isArray(rewardOkAll) ? rewardOkAll : []), 301020011, 201020018, 401030201]); // seed: เคยขายของแลกได้จริง
+      const rewardOk = new Set([...(Array.isArray(rewardOkAll) ? rewardOkAll : []), 201020018, 401030201]); // seed: เคยขายของแลกได้จริง (301020011 ออกเพราะรอบ 01:46 ออกมาผูก -81204)
       const saveRewardOk = () => { try { fs.writeFileSync(rewardOkFile, JSON.stringify([...rewardOk])); } catch {} };
-      const PROBE_CAP = 10000; // ทุนสูงสุดที่ยอมเสี่ยงลอง "ชนิดที่ยังไม่รู้ว่าผูกไหม" — เรียนรู้ครั้งเดียวต่อชนิด กันเผาทุนก้อนใหญ่
       // shopId ที่สิทธิ์แลกหมดแล้ว (-80600) — จำข้ามรอบต่อวัน ไม่เสียเงินซื้อวัตถุดิบก่อนรู้ว่าแลกไม่ได้
       const barterDoneFile = 'bot/barter-done.json';
       let barterDoneAll = {};
@@ -1476,6 +1475,7 @@ export class ArenaClient {
                     saveNoMktInst();
                     if (fromBarter && (lastCode === -81204 || lastCode === -89113)) { // ของแลกสดโดนปฏิเสธ = ชนิดนี้อาจผูกตั้งแต่แลก → จำไว้ประเมินดีลด้วยราคา NPC
                       rewardNoMkt.add(item); saveRewardNoMkt();
+                      if (rewardOk.delete(item)) saveRewardOk(); // ออกจากพิสูจน์แล้วด้วย — เคยขายได้แต่รอบนี้ผูก
                     }
                   }
                   if (lastCode === -81206) mktFull = true; // ช่องขายเต็ม → เก็บของไว้ อย่ายิงตลาดต่อรอบนี้
@@ -1505,9 +1505,9 @@ export class ArenaClient {
           };
           const sellItems = async (items, item, dur, cost, fromBarter = false) => {
             const is202 = Math.floor(item / 1e6) === 202; // กระสุน: ทุกกองต้องผ่าน SELL_STACK แม้ count=1
-            const singles = items.filter((i) => i.count === 1 && !is202), stacks = items.filter((i) => i.count > 1 || is202);
             const total = items.reduce((s, i) => s + i.count, 0) || 1;
-            const groups = (singles.length ? [singles] : []).concat(stacks.map((s) => [s]));
+            // ขายทีละ instId เสมอ — listing รวมหลายชิ้นถ้ามีชิ้นผูกปนจะโดนปฏิเสธยกกลุ่ม (เช่น 301020011 ×3 → -81204 ทั้งที่ ×1 เคยขายได้)
+            const groups = items.map((i) => [i]);
             const failed = [];
             const instsLock = (arr) => arr.every((i) => noMktInst.has(String(i.instanceId)));
             for (const g of groups) {
@@ -1591,9 +1591,8 @@ export class ArenaClient {
               const owned = (d) => d.costs.reduce((s, cc) => cc.item === MARKET_KIND ? s : s + Math.min(inv.get(cc.item) || 0, cc.qty), 0);
               good.sort((a, b) => (owned(b) - owned(a)) || (b.profit - a.profit));
             }
-            // ของรางวัลชนิดที่ยังไม่เคยพิสูจน์ว่าขายตลาดได้ — ทุนเกิน PROBE_CAP → ข้ามเลย (อาจออกมาผูก = ขาดทุนเต็มทุน);
-            // ทุน ≤ PROBE_CAP ยอมลองครั้งเดียวเพื่อเรียนรู้ (ผูก → rewardNoMkt ข้ามถาวร / ขายได้ → rewardOk)
-            const unproven = good.filter((d) => d.probe && d.matCost > PROBE_CAP);
+            // ของรางวัลชนิดที่ยังไม่เคยพิสูจน์ว่าขายตลาดได้ → ข้ามทุกดีล (กฎผู้ใช้: กำไรเท่านั้น — ชนิดที่ไม่รู้อาจออกมาผูก = ขาดทุนเต็มทุน ไม่คุ้มเสี่ยง)
+            const unproven = good.filter((d) => d.probe);
             for (const d of unproven) good.splice(good.indexOf(d), 1);
             const bad = deals.filter((d) => !good.includes(d));
             const dealHead = `[tbl] ไอเท็ม | จำนวน | ทุน~ | ขาย | กำไร | %`;
@@ -1602,7 +1601,7 @@ export class ArenaClient {
             this.log(`[contacts] ดีลที่จะทำ ${good.length}/${deals.length} (กำไร ≥${cMargin}%${good.some((d) => d.est) ? ', ต้อง ≥30% ถ้าราคาประเมิน' : ''}):`);
             if (good.length) this.log(dealHead + '\n' + good.map(dealLine).join('\n'));
             if (bad.length) this.log(`[contacts] ไม่ทำ — ขาดทุน/กำไรต่ำ ${bad.length} ดีล:\n` + dealHead + '\n' + bad.map(dealLine).join('\n'));
-            if (unproven.length) this.log(`[contacts] ⚠ ${unproven.length} ดีลกำไรแต่ของรางวัลยังไม่เคยขายตลาดได้ + ทุนเกิน ${PROBE_CAP.toLocaleString()} — ข้ามกันผูก: ` + unproven.map((d) => itemLabel(d.item)).join(', '));
+            if (unproven.length) this.log(`[contacts] ⚠ ข้าม ${unproven.length} ดีลกำไร — ของรางวัลชนิดนี้ยังไม่เคยพิสูจน์ว่าขายตลาดได้ อาจออกมาผูก: ` + unproven.map((d) => `${itemLabel(d.item)} (ทุน~${d.matCost.toLocaleString()})`).join(', '));
             if (deals.length < barters.length) this.log(`[contacts] ประเมินไม่ได้ ${barters.length - deals.length} ดีล (วัตถุดิบ/ของรางวัลไม่มีราคาตลาด หรือของรางวัลอยู่ในรายการอยากซื้อ)`);
             // 3) ทำทีละดีล: หาที่วาง → เติมวัตถุดิบ (0x8f40112) → แลก → ขายตลาด
             // dry-run: จำลองบนสำเนาคลังก่อนขายของจริง — ถ้าวางวัตถุดิบ+ของรางวัลไม่ครบ ข้ามดีลโดยไม่ขายอะไรเลย
