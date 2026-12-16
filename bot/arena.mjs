@@ -1166,6 +1166,11 @@ export class ArenaClient {
           }
           if (lastCode === -80001) break; // พารามิเตอร์ไม่ตรง (ไม่ใช่ล็อกสิทธิ์ — เกมขายได้ทุกอย่างตั้งแต่ lv3) → ไม่จด blacklist
           if (lastCode === -81204 || lastCode === -89113 || lastCode === -89120) break; // ชิ้นนี้ผูก/ล็อก — caller จด instId ไม่ลองซ้ำ
+          if (lastCode === -89101) { // ราคาต่ำกว่าพื้นตลาด → ยกราคาขึ้นลองใหม่
+            px = Math.ceil(px * 2);
+            this.log(`[stash] ${itemLabel(it.item)} ราคาต่ำกว่าพื้น → ลอง @${px}`);
+            continue;
+          }
           if (lastCode !== -89122) break;
           px = Math.max(1, Math.floor(px * 0.5)); // ราคาเกินเพดาน → หารสอง
           this.log(`[stash] ${itemLabel(it.item)} ราคาเกินเพดาน → ลอง @${px}`);
@@ -1452,6 +1457,11 @@ export class ArenaClient {
                   if (lastCode === -81206) mktFull = true; // ช่องขายเต็ม → เก็บของไว้ อย่ายิงตลาดต่อรอบนี้
                   if (lastCode !== -80001) break; // -80001 = ค่าพารามิเตอร์ไม่ตรง (น่าจะค่าลงขาย) → ลองค่าใกล้เคียง
                 }
+              }
+              if (lastCode === -89101) { // ราคาต่ำกว่าพื้นตลาด → ยกราคาขึ้นลองใหม่
+                px = Math.ceil(px * 2);
+                this.log(`[sell] ${itemLabel(item)} ราคาต่ำกว่าพื้น → ลอง @${px}`);
+                continue;
               }
               if (lastCode !== -89122) break;
               px = Math.max(1, Math.floor(px * 0.5));
