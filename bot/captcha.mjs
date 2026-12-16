@@ -289,6 +289,45 @@ const PAGE_IFRAME_RECT = `(()=>{
   return {x:r.x,y:r.y,w:r.width,h:r.height};
 })()`;
 
+// locate the widget's reload/refresh control: keyword match first, then the
+// rightmost small icon in the bottom-left cluster (help sits leftmost)
+const WIDGET_RELOAD = `(()=>{
+  const vis=e=>{const s=getComputedStyle(e);const r=e.getBoundingClientRect();
+    return r.width>6&&r.height>6&&s.visibility!=='hidden'&&+s.opacity>0.3;};
+  const key=[...document.querySelectorAll('[id],[class],[aria-label],[title]')].filter(e=>{
+    const t=((e.id||'')+' '+(typeof e.className==='string'?e.className:'')+' '+
+      (e.getAttribute&&e.getAttribute('aria-label')||'')+' '+(e.title||''));
+    return /reload|refresh|change/i.test(t)&&!/label|text|header/i.test(t)&&vis(e);});
+  let el=key[0];
+  if(!el){
+    const icons=[...document.querySelectorAll('img,svg,button,a,i,div,span')].filter(e=>{
+      if(!vis(e))return false; const r=e.getBoundingClientRect();
+      const nm=((e.getAttribute&&e.getAttribute('aria-label')||'')+' '+(e.title||'')+' '+(e.textContent||'').slice(0,8));
+      if(/help|\\\\?/i.test(nm))return false;
+      return r.width<70&&r.height<70&&r.top>innerHeight*0.6&&r.left<innerWidth*0.45;});
+    el=icons.sort((a,b)=>b.getBoundingClientRect().left-a.getBoundingClientRect().left)[0];
+  }
+  if(!el)return null;
+  const r=el.getBoundingClientRect();
+  return {x:r.x+r.width/2,y:r.y+r.height/2,id:el.id||'',cls:String(el.className||'')};
+})()`;
+
+// click the widget's reload control — iframe-doc px → page px like solveImageGrid
+async function clickWidgetRefresh(cdp, icdp) {
+  const cand = await icdp.send('Runtime.evaluate', { expression: WIDGET_RELOAD, returnByValue: true })
+    .then(r => r.result.value).catch(() => null);
+  if (!cand) return false;
+  const fr = await cdp.send('Runtime.evaluate', { expression: PAGE_IFRAME_RECT, returnByValue: true })
+    .then(r => r.result.value);
+  if (!fr) return false;
+  const iw = await icdp.send('Runtime.evaluate', { expression: 'innerWidth', returnByValue: true })
+    .then(r => r.result.value).catch(() => null);
+  const k = fr.w / (iw || fr.w);
+  dbg('widget refresh at doc', cand.x.toFixed(0), cand.y.toFixed(0), cand.id, cand.cls);
+  await tap(cdp, fr.x + cand.x * k, fr.y + cand.y * k);
+  return true;
+}
+
 async function tap(cdp, x, y) {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
   await sleep(90);
@@ -462,11 +501,14 @@ async function solveImageGrid(cdp, info, iframeRect, icdp) {
   } catch {}
 }
 
+const MAX_REFRESH = 4; // จำกัดจำนวนครั้งที่กดโหลดโจทย์ใหม่ต่อ captcha หนึ่ง — กันวนรีเฟรชไม่จบ
+
 async function solverLoop(cdp, isDone) {
   const deadline = Date.now() + 60000;
   const attempted = new Set();
   const attemptedGrids = [];
-  let prev = null, tries = 0, notified = false, lastSprite = null;
+  const gridRetry = {};
+  let prev = null, tries = 0, notified = false, lastSprite = null, refreshes = 0;
   await sleep(1200);
   while (!isDone() && Date.now() < deadline && tries < 3) {
     let shot;
@@ -489,8 +531,9 @@ async function solverLoop(cdp, isDone) {
     const iws = await iframeWs();
     if (DBG && !iws) dbg('no iframe target');
     if (iws) {
+      let icdp = null;
       try {
-        const icdp = new Cdp(iws);
+        icdp = new Cdp(iws);
         await icdp.ready;
         // the OOPIF does not inherit the page's device-metrics override and
         // lays out wider than the 360px iframe element (clipped) — force the
@@ -512,16 +555,40 @@ async function solverLoop(cdp, isDone) {
             const fr = await cdp.send('Runtime.evaluate', { expression: PAGE_IFRAME_RECT, returnByValue: true })
               .then(r => r.result.value);
             const solved = await solveImageGrid(cdp, info, fr, icdp);
-            icdp.close();
-            if (solved === 'retry') continue;
+            if (solved === 'retry') {
+              // sprite won't segment / model failed twice → cycle to a new challenge
+              gridRetry[hash] = (gridRetry[hash] || 0) + 1;
+              if (gridRetry[hash] >= 2 && refreshes < MAX_REFRESH) {
+                if (await clickWidgetRefresh(cdp, icdp)) {
+                  refreshes++;
+                  console.log(`[captcha] วิเคราะห์โจทย์ไม่ได้ — โหลดโจทย์ใหม่ (${refreshes}/${MAX_REFRESH})`);
+                  lastSprite = null;
+                }
+              }
+              icdp.close(); continue;
+            }
             attempted.add(hash);
             tries++;
+            icdp.close();
             await sleep(2500);
             continue;
           }
+          icdp.close();
+        } else {
+          // widget present but no known challenge DOM (e.g. click-in-order icons) →
+          // press its reload control to cycle to a solvable challenge instead of stalling
+          let did = false;
+          if (refreshes < MAX_REFRESH) did = await clickWidgetRefresh(cdp, icdp);
+          icdp.close();
+          if (did) {
+            refreshes++;
+            console.log(`[captcha] โจทย์แบบนี้แก้อัตโนมัติไม่ได้ — โหลดโจทย์ใหม่ (ครั้งที่ ${refreshes}/${MAX_REFRESH})`);
+            lastSprite = null;
+            await sleep(1400);
+            continue;
+          }
         }
-        icdp.close();
-      } catch (e) { dbg('iframe grid fail', e.message); }
+      } catch (e) { dbg('iframe grid fail', e.message); try { icdp?.close(); } catch {} }
     }
 
     // --- rendered-pixel grid fallback (mobile-style layout) ---
