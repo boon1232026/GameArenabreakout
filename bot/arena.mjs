@@ -1526,6 +1526,10 @@ export class ArenaClient {
               const costN = Math.round(cost * n / total);
               // ขายตลาดเท่านั้น — ไม่ขายสายข่าว: ตลาดเต็ม/กระสุน ≤10/ชิ้นผูก → เก็บเข้าคลัง (pending) รอลงรอบหน้า
               let sold = !mktFull && !(is202 && n <= 10) && !instsLock(g) && await sellOnMarket(g, item, dur, costN, fromBarter);
+              if (!sold && g.length > 1 && !mktFull && !instsLock(g)) { // ของเพิ่งแลกสดๆ บางทีโดนปฏิเสธชั่วคราว → พักแล้วลองกลุ่มอีกครั้งก่อนแยกขาย
+                await new Promise((r2) => setTimeout(r2, 2500));
+                sold = !mktFull && await sellOnMarket(g, item, dur, costN, fromBarter);
+              }
               if (!sold && g.length > 1) { // กลุ่มโดนปฏิเสธ → ลองทีละชิ้น (บางชิ้นอาจผูก บางชิ้นขายได้)
                 for (const i of g) {
                   const cn = Math.round(cost * i.count / total);
@@ -1540,12 +1544,21 @@ export class ArenaClient {
           };
 
           // ของรางวัลที่รอบก่อนลงขายไม่สำเร็จ → ลองใหม่ (เฉพาะชิ้นที่ยังอยู่ในคลัง)
+          // รวมชิ้นชนิด+ทนทานเดียวกันเป็น listing เดียว — ของเก่าขายกลุ่มได้แน่ ลดการกินช่องตลาด 8 ช่อง
           const keepPend = [];
+          const pendGroups = new Map(); // `${item}:${dur}` → {insts, cost, barter}
           for (const e of pend) {
-            stop();
             const live = e.instId && syncStash().live.get(String(e.instId));
             if (!live || live.item !== e.item) continue;
-            const heldP = await sellItems([{ instanceId: live.instanceId, count: live.count }], e.item, e.dur || 0, e.cost || 0, e.barter);
+            const k = `${e.item}:${e.dur || 0}`;
+            const g = pendGroups.get(k) || { item: e.item, dur: e.dur || 0, insts: [], cost: 0, barter: false };
+            g.insts.push({ instanceId: live.instanceId, count: live.count });
+            g.cost += e.cost || 0; g.barter = g.barter || !!e.barter;
+            pendGroups.set(k, g);
+          }
+          for (const g of pendGroups.values()) {
+            stop();
+            const heldP = await sellItems(g.insts, g.item, g.dur, g.cost, g.barter);
             keepPend.push(...heldP);
             for (const h of heldP) heldInst.add(String(h.instId));
           }
