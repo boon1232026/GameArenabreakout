@@ -1470,11 +1470,12 @@ export class ArenaClient {
                   if (e.stopped) throw e;
                   lastErr = e.message; lastCode = Number(e.code);
                   if (lastCode === -81204 || lastCode === -89113 || lastCode === -89120 || lastCode === -89101) { // ชิ้นผูก/ล็อก/สภาพไม่ขายได้ — จด instId เท่านั้น ชนิดเดียวกันชิ้นอื่นอาจขายได้ (เช่น ของแลกดิค)
-                    for (const i of insts) noMktInst.add(String(i.instanceId));
-                    saveNoMktInst();
-                    if (fromBarter && (lastCode === -81204 || lastCode === -89113)) { // ของแลกสดโดนปฏิเสธ = ชนิดนี้อาจผูกตั้งแต่แลก → จำไว้ประเมินดีลด้วยราคา NPC
-                      rewardNoMkt.add(item); saveRewardNoMkt();
-                      if (rewardOk.delete(item)) saveRewardOk();
+                    if (insts.length === 1) { // ชิ้นเดียวชัดเจนว่าผูก → จด instId (+ชนิดถ้าเป็นของแลก) — ถ้าเป็นกลุ่มรอ sellItems แยกทีละชิ้นก่อนค่อยจด
+                      noMktInst.add(String(insts[0].instanceId)); saveNoMktInst();
+                      if (fromBarter && (lastCode === -81204 || lastCode === -89113)) { // ของแลกสดโดนปฏิเสธ = ชนิดนี้อาจผูกตั้งแต่แลก → จำไว้ประเมินดีลด้วยราคา NPC
+                        rewardNoMkt.add(item); saveRewardNoMkt();
+                        if (rewardOk.delete(item)) saveRewardOk();
+                      }
                     }
                   }
                   if (lastCode === -81206) mktFull = true; // ช่องขายเต็ม → เก็บของไว้ อย่ายิงตลาดต่อรอบนี้
@@ -1504,16 +1505,25 @@ export class ArenaClient {
           };
           const sellItems = async (items, item, dur, cost, fromBarter = false) => {
             const is202 = Math.floor(item / 1e6) === 202; // กระสุน: ทุกกองต้องผ่าน SELL_STACK แม้ count=1
+            const singles = items.filter((i) => i.count === 1 && !is202), stacks = items.filter((i) => i.count > 1 || is202);
             const total = items.reduce((s, i) => s + i.count, 0) || 1;
-            // ขายทีละ instId เสมอ — listing รวมหลายชิ้นถ้ามีชิ้นผูกปนจะโดนปฏิเสธยกกลุ่ม (เช่น 301020011 ×3 → -81204 ทั้งที่ ×1 เคยขายได้)
-            const groups = items.map((i) => [i]);
+            // ชิ้นเดี่ยวชนิดเดียวกันรวม listing เดียว (เกมรองรับ เช่น 301020027 ×3) — ถ้ากลุ่มโดนปฏิเสธ (อาจมีชิ้นผูกปน) ค่อยลองทีละชิ้น
+            const groups = (singles.length ? [singles] : []).concat(stacks.map((s) => [s]));
             const failed = [];
             const instsLock = (arr) => arr.every((i) => noMktInst.has(String(i.instanceId)));
             for (const g of groups) {
               const n = g.reduce((s, i) => s + i.count, 0);
               const costN = Math.round(cost * n / total);
               // ขายตลาดเท่านั้น — ไม่ขายสายข่าว: ตลาดเต็ม/กระสุน ≤10/ชิ้นผูก → เก็บเข้าคลัง (pending) รอลงรอบหน้า
-              const sold = !mktFull && !(is202 && n <= 10) && !instsLock(g) && await sellOnMarket(g, item, dur, costN, fromBarter);
+              let sold = !mktFull && !(is202 && n <= 10) && !instsLock(g) && await sellOnMarket(g, item, dur, costN, fromBarter);
+              if (!sold && g.length > 1) { // กลุ่มโดนปฏิเสธ → ลองทีละชิ้น (บางชิ้นอาจผูก บางชิ้นขายได้)
+                for (const i of g) {
+                  const cn = Math.round(cost * i.count / total);
+                  const s1 = !mktFull && !instsLock([i]) && await sellOnMarket([i], item, dur, cn, fromBarter);
+                  if (!s1) failed.push({ instId: String(i.instanceId), item, dur, count: i.count, cost: cn, barter: fromBarter || undefined });
+                }
+                continue;
+              }
               if (!sold) failed.push(...g.map((i) => ({ instId: String(i.instanceId), item, dur, count: i.count, cost: Math.round(cost * i.count / total), barter: fromBarter || undefined })));
             }
             return failed;
