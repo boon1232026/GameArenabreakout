@@ -1742,14 +1742,17 @@ export class ArenaClient {
               const npc = npcT.get(b.item) || {};
               const low = levelsOf(b.item)[0]?.price || 0;
               const rNoMkt = rewardNoMkt.has(b.item); // ของแลกชนิดนี้เคยโดนตลาดปฏิเสธ (-81204) = ผูก → ขายไม่ได้เลยทั้งตลาดและ NPC (พิสูจน์: NPC ตอบ 0) → มูลค่า 0
+              // ชนิดที่ยังไม่เคยพิสูจน์ว่าขายได้ (ไม่อยู่ rewardOk) — ของแลก ~3 ใน 4 ผูกตลาด → จำกัดทุนสำรวจ
+              const probe = !rNoMkt && !rewardOk.has(b.item);
               const unit = rNoMkt ? 0 : (low ? low - cUnder : Math.floor((npc.mid || npc.ref || 0) * 0.9)); // ไม่มีราคาสด → ประเมินจากราคากลาง (est)
               if (unit <= 0) continue;
               const net = rNoMkt ? unit * b.itemQty : Math.floor(unit * b.itemQty * 0.93) - listingFee(npc.vendor || 0, unit, b.itemQty);
               const profit = net - matCost;
-              deals.push({ ...b, matCost, sellAt: unit, mktLow: low, profit, margin: profit / matCost * 100, est: !low && !rNoMkt, npc: rNoMkt });
+              deals.push({ ...b, matCost, sellAt: unit, mktLow: low, profit, margin: profit / matCost * 100, est: !low && !rNoMkt, npc: rNoMkt, probe });
             }
             deals.sort((a, b) => b.profit - a.profit);
-            const good = deals.filter((d) => d.profit > 0 && d.margin >= (d.est ? Math.max(cMargin, 30) : cMargin)); // ราคาประเมิน → ต้องเผื่อกำไรมากกว่า
+            const probeCap = opts.contacts?.probeCap ?? 5000; // เพดานทุนต่อดีลสำรวจ — ผูก = เสียทั้งก้อน อย่าเสี่ยงเกิน
+            const good = deals.filter((d) => d.profit > 0 && d.margin >= (d.est ? Math.max(cMargin, 30) : cMargin) && (!d.probe || d.matCost <= probeCap)); // ราคาประเมิน → ต้องเผื่อกำไรมากกว่า
             // จัดลำดับ: ดีลที่กินวัตถุดิบที่มีในคลังอยู่แล้วมาก่อน — แลกกินของ = เคลียร์ช่องฟรี (โดยเฉพาะของล็อกรายการอยากซื้อ)
             {
               const inv = new Map();
@@ -1809,7 +1812,7 @@ export class ArenaClient {
             for (const d of good) {
               stop();
               if (dealsDone >= (opts.contacts.maxBarter ?? 5)) break;
-              if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลราคาประเมินต่อรอบ`); continue; } // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
+              if ((d.est || d.probe) && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลเสี่ยงต่อรอบ${d.probe && !d.est ? ' (ชนิดยังไม่พิสูจน์ — อาจผูกตลาด)' : ''}`); continue; } // ดีลเสี่ยง (ราคาประเมิน/ชนิดไม่พิสูจน์) → จำกัดต่อรอบ
               if (barterDone.has(d.shopId)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: สิทธิ์แลกหมดแล้ววันนี้`); continue; }
               let refetched = false; // ออฟเฟอร์หมุน spec วัตถุดิบได้เอง → re-fetch ได้ครั้งเดียวต่อดีล
               for (let rep = 0; rep < 8; rep++) { // วนกดแลกซ้ำจนครบสิทธิ์ — เซิร์ฟเวอร์ตอบ error (เช่น -80600) เมื่อของในดีลหมด
@@ -1915,7 +1918,7 @@ export class ArenaClient {
                   if (!ok) this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เติมวัตถุดิบไม่ครบ (ของที่ซื้อได้อาจค้างเมล — ใช้รอบหน้า)`);
                 }
                 if (!ok) break;
-                if (!rep) { dealsDone++; if (d.est) estDone++; }
+                if (!rep) { dealsDone++; if (d.est || d.probe) estDone++; }
 
                 // แลก — -80061 = ไม่มีที่วางของรางวัล → เคลียร์ที่แล้วลองอีกครั้ง
                 let ex = null;

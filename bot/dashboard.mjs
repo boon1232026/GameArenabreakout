@@ -477,17 +477,18 @@ function render(){
       const buys=(r.market||[]).filter(m=>m.bought);
       const sells=(r.sell||[]).filter(m=>m.listed).length+(r.autoSell||[]).filter(m=>m.price).length;
       const cb=r.contacts?.bought||[],cs=r.contacts?.sold||[];
+      const boundSet=new Set((S.noMktReward||[]).map(String)); // ของแลกชนิดผูกตลาด — ขายไม่ได้เลย → มูลค่าคาดการณ์ = 0
       const spent=buys.reduce((s,m)=>s+(m.spent||0),0)+cb.reduce((s,m)=>s+(m.paid||0),0);
       const mailKoen=(r.mail||[]).reduce((s,m)=>s+(m.koen||0),0);
       const nMail=(r.mail||[]).reduce((s,m)=>s+m.mails,0);
-      const expectSum=buys.reduce((s,m)=>s+(m.expect||0),0)+cb.reduce((s,m)=>s+(m.sellAt||0),0);
+      const expectSum=buys.reduce((s,m)=>s+(m.expect||0),0)+cb.reduce((s,m)=>s+(boundSet.has(String(m.item))?0:(m.sellAt||0)),0);
       const npcGot=cs.reduce((s,m)=>s+(m.via==='npc'?(m.value||0):0),0);
       // ของที่ซื้อเข้าคิว pending-sell (cb ทุกชิ้น) = จะลงขายรอบหน้า — ทำให้ "ซื้อ"↔"ลงขาย" สัมพันธ์กัน
       const csMkt=cs.filter(m=>m.via!=='npc').length,csNpc=cs.length-csMkt;
       totBuy+=buys.length+cb.length;totSell+=sells+csMkt;totNpcN+=csNpc;totSpent+=spent;totKoen+=mailKoen;totNpc+=npcGot;totExpect+=expectSum;
       // ตารางรายการ — "ลงขาย" คือสร้างรายการตลาด ไม่ใช่ได้รับเงินแล้ว
       const lines=[];
-      for(const m of cb)lines.push({t:'b',ic:ico(m.item),n:nm(m.item),q:m.qty||1,c:m.paid||0,v:(m.sellAt||0)*(m.qty||1)});
+      for(const m of cb)lines.push({t:'b',ic:ico(m.item),n:nm(m.item),q:m.qty||1,c:m.paid||0,v:boundSet.has(String(m.item))?0:(m.sellAt||0)*(m.qty||1),bound:boundSet.has(String(m.item))});
       for(const m of r.market||[])if(m.bought)lines.push({t:'b',ic:ico(m.item),n:nm(m.item),q:m.bought,c:m.spent||0,v:m.expect||0});
       for(const m of cs)lines.push({t:'s',ic:ico(m.item),n:nm(m.item)+(m.lots?' <span class="mut">'+m.lots+'ล็อต</span>':''),tag:m.liq?'เคลียร์คลัง':m.via==='npc'?'ขาย NPC':'ลงตลาด',via:m.liq?(m.via==='npc'?'NPC':'ตลาด')+' — ของเก่าในคลัง':m.via==='npc'?'NPC':'ตลาด',q:m.qty||1,c:m.cost||0,v:m.value??(m.price||0)*(m.qty||1)});
       for(const m of r.sell||[])if(m.listed)lines.push({t:'s',ic:ico(m.item),n:nm(m.item),q:m.listed,v:(m.price||0)*m.listed});
@@ -497,7 +498,7 @@ function render(){
           const p=l.c?l.v-l.c:0;
           const via=l.t==='b'?'แลกกับสายข่าว':(l.via||'ตลาด');
           return '<tr><td class="r mut">'+(li+1)+'</td>'+
-            '<td>'+(l.t==='b'?'<span class="tg tg-b">ได้มา</span>':'<span class="tg tg-s">'+(l.tag||'ลงตลาด')+'</span>')+'</td>'+
+            '<td>'+(l.t==='b'?(l.bound?'<span class="tg tg-s" style="color:var(--bad)">ผูก—ขายไม่ได้</span>':'<span class="tg tg-b">ได้มา</span>'):'<span class="tg tg-s">'+(l.tag||'ลงตลาด')+'</span>')+'</td>'+
             '<td>'+(l.ic||'')+'<span class="inm">'+l.n+'</span></td>'+
             '<td class="r">'+l.q+'</td>'+
             '<td><span class="mut">'+via+'</span></td>'+
@@ -615,7 +616,12 @@ const server = http.createServer(async (req, res) => {
   const body = await new Promise((r) => { let d = ''; req.on('data', (c) => d += c); req.on('end', () => r(d)); });
   const json = () => { try { return JSON.parse(body); } catch { return {}; } };
 
-  if (u.pathname === '/api/state') return send(200, { ...state, items: undefined });
+  if (u.pathname === '/api/state') {
+    const noMktReward = [], noMktInst = []; // ชนิด/ชิ้นที่พิสูจน์ว่าผูกตลาด (ขายไม่ได้ทั้งตลาด+NPC) → ผลลัพธ์แสดงมูลค่า 0
+    try { noMktReward.push(...JSON.parse(fs.readFileSync(path.join(baseDir, 'no-market-reward.json'), 'utf8'))); } catch {}
+    try { noMktInst.push(...JSON.parse(fs.readFileSync(path.join(baseDir, 'no-market-inst.json'), 'utf8'))); } catch {}
+    return send(200, { ...state, items: undefined, noMktReward, noMktInst });
+  }
   if (u.pathname === '/api/items') return send(200, state.items || []);
   if (u.pathname === '/api/config' && req.method === 'POST') {
     const b = json();
