@@ -977,7 +977,15 @@ export class ArenaClient {
     };
     try {
       this.log(`[login] ${email}`);
-      let acc = await this.accountLogin(email, password, captcha);
+      let acc = null;
+      for (let i = 0; i < 2 && !acc; i++) { // HTTP timeout พรืดพราดบ่อย → ลองซ้ำครั้งเดียวก่อนฟ้อง fail
+        try { acc = await this.accountLogin(email, password, captcha); }
+        catch (e) {
+          if (i || !/timeout/i.test(e?.message || '')) throw e;
+          this.log('[login] HTTP timeout — ลองอีกครั้งใน 3 วิ');
+          await new Promise((r2) => setTimeout(r2, 3000));
+        }
+      }
       if (acc.ret === 1005 && !captcha && opts.captcha !== false) {
         this.log('[captcha] server ขอ — เปิด browser ให้กด…');
         const cap = await solveCaptcha();
@@ -1731,6 +1739,7 @@ export class ArenaClient {
               if (dealsDone >= (opts.contacts.maxBarter ?? 5)) break;
               if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลราคาประเมินต่อรอบ`); continue; } // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
               if (barterDone.has(d.shopId)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: สิทธิ์แลกหมดแล้ววันนี้`); continue; }
+              let refetched = false; // ออฟเฟอร์หมุน spec วัตถุดิบได้เอง → re-fetch ได้ครั้งเดียวต่อดีล
               for (let rep = 0; rep < 8; rep++) { // วนกดแลกซ้ำจนครบสิทธิ์ — เซิร์ฟเวอร์ตอบ error (เช่น -80600) เมื่อของในดีลหมด
                 stop();
                 if (rep && (rewardNoMkt.has(d.item) || mktFull)) break; // ของรางวัลผูก / ช่องขายเต็ม → อย่าตุนเพิ่ม
@@ -1845,6 +1854,38 @@ export class ArenaClient {
                   const [w, h] = attempt ? [STASH_W, 4] : rewardBlock(d.item, d.itemQty, itemGroup.get(d.item));
                   this.log(`[contacts] แลก ${itemLabel(d.item)}: คลังไม่มีที่วางของรางวัล (-80061) → เคลียร์ที่ ${w}×${h}`);
                   if (!(await ensureBlock(w, h, `ของรางวัล ${itemLabel(d.item)}`, Math.max(5000, d.profit)))) break;
+                }
+                // -80001/-80608 = mats ไม่ตรงสเปค — ร้านแลกของหมุน spec วัตถุดิบเองระหว่าง fetch→exchange (พิสูจน์: โน๊ตบุ๊ค ×1→×4)
+                // → re-fetch ออฟเฟอร์; ถ้า spec เปลี่ยนจริง อัปเดต costs แล้ว continue (rep ถัดไปเติม mats ตาม spec ใหม่เอง)
+                if ((ex.error === -80001 || ex.error === -80608) && !refetched) {
+                  refetched = true;
+                  let fresh = null;
+                  for (let tab = 0; tab < 6 && !fresh; tab++) {
+                    stop();
+                    try {
+                      fresh = decodeContactShop(await this.requestWithReconnect(CMD.CONTACT_SHOP, contactShopPayload(d.cid, tab)))
+                        .find((e2) => e2.shopId === d.shopId);
+                    } catch (e2) { if (e2.stopped) throw e2; }
+                  }
+                  if (fresh && fresh.item === d.item && fresh.itemQty === d.itemQty) {
+                    const same = fresh.costs.length === d.costs.length
+                      && fresh.costs.every((cc, i) => cc.item === d.costs[i]?.item && cc.qty === d.costs[i]?.qty);
+                    if (!same) {
+                      d.costs = fresh.costs;
+                      let mc = 0, okMc = true;
+                      for (const cc of d.costs) {
+                        if (cc.item === MARKET_KIND) { mc += cc.qty; continue; }
+                        const f = fillCost(cc.item, cc.qty);
+                        if (!f) { okMc = false; break; }
+                        mc += f.cost;
+                      }
+                      if (okMc) {
+                        d.matCost = mc;
+                        this.log(`[contacts] สเปค ${itemLabel(d.item)} หมุนไป — วัตถุดิบใหม่ ${d.costs.filter((cc) => cc.item !== MARKET_KIND).map((cc) => `${itemLabel(cc.item)}×${cc.qty}`).join(', ')} → เติมแล้วลองใหม่`);
+                        continue;
+                      }
+                    }
+                  } else if (!fresh) this.log(`[contacts] ข้อเสนอ ${itemLabel(d.item)} (shopId ${d.shopId}) ถูกถอดไปแล้ว`);
                 }
                 if (ex.error || !ex.items.length) {
                   if (ex.error === -80600) { barterDone.add(d.shopId); saveBarterDone(); } // สิทธิ์หมด → ไม่ซื้อวัตถุดิบดีลนี้ซ้ำทั้งวัน
