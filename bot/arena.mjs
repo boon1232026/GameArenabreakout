@@ -1703,7 +1703,7 @@ export class ArenaClient {
                     for (const m of syncStash().live.values()) {
                       if (left <= 0) break;
                       const id = String(m.instanceId);
-                      if (m.item !== cc.item || used.has(id)) continue;
+                      if (m.item !== cc.item || used.has(id) || heldInst.has(id)) continue; // ข้ามชิ้นที่ลงขายอยู่ — แลกไม่ได้ (-80001)
                       const take = Math.min(left, m.count);
                       out.push({ instId: m.instanceId, itemId: cc.item, qty: take });
                       used.add(id); left -= take;
@@ -1766,7 +1766,13 @@ export class ArenaClient {
                     if (left > 0) this.log(`[contacts] ซื้อ ${itemLabel(b.item)} ได้ ${b.qty - left}/${b.qty} — ราคาเลยเพดาน ${b.maxPrice} หรือของหมด`);
                   }
                   if (boughtAny) {
-                    const cm = await claimMailBox(3).catch(() => null); // server วางของเอง เคลียร์ที่อัตโนมัติถ้าติด
+                    // server สร้างเมล async — poll จนเห็นของรอรับก่อน claim (server วางของลงคลังเอง)
+                    let cm = null;
+                    for (let t = 0; t < 5; t++) {
+                      await new Promise((r2) => setTimeout(r2, 900));
+                      cm = await claimMailBox(3).catch(() => null);
+                      if (cm?.waiting || cm?.claimed?.length) break;
+                    }
                     syncStash();
                     matsBoughtThisRun += cm?.claimed?.length || 0;
                     this.log(`[contacts] ซื้อวัตถุดิบ ${buys.map((b) => `${itemLabel(b.item)}×${b.qty}`).join(', ')} จ่าย ${before - money()} koen → รับเมลลงคลัง${cm?.full ? ' (คลังเต็ม — บางชิ้นค้างเมล)' : ''}`);
