@@ -1054,12 +1054,14 @@ export class ArenaClient {
       try { for (const id of JSON.parse(fs.readFileSync(noMktInstFile, 'utf8'))) noMktInst.add(String(id)); } catch {}
       const saveNoMktInst = () => { try { fs.writeFileSync(noMktInstFile, JSON.stringify([...noMktInst])); } catch {} };
       const mktSkip = new Set(); // instId ที่ลองลงตลาดแล้วล้มในรอบนี้ (ทุก code) — ไม่เลือกมาเคลียร์ที่ซ้ำจนจบ batch
-      // ชนิดที่ของแลกจากสายข่าวเคยโดนตลาดปฏิเสธ (ผูก -81204/-89113) บนบัญชีนี้ → ประเมินดีลต่อไปด้วยราคา NPC
+      // ชนิดที่ของแลกจากสายข่าวเคยโดนตลาดปฏิเสธ (ผูก -81204/-89113) → ประเมินดีลต่อไปด้วยราคา NPC
+      // แชร์กันทุกบัญชี — "ผูก" เป็นคุณสมบัติของดีลไม่ใช่บัญชี (พิสูจน์แล้ว: บัญชีเดียวกันดีลหนึ่งผูก อีกดีลขายได้)
       const rewardNoMktFile = 'bot/no-market-reward.json';
-      let rewardNoMktAll = {};
+      let rewardNoMktAll = [];
       try { rewardNoMktAll = JSON.parse(fs.readFileSync(rewardNoMktFile, 'utf8')); } catch {}
-      const rewardNoMkt = new Set(rewardNoMktAll[email] || []);
-      const saveRewardNoMkt = () => { rewardNoMktAll[email] = [...rewardNoMkt]; try { fs.writeFileSync(rewardNoMktFile, JSON.stringify(rewardNoMktAll)); } catch {} };
+      if (!Array.isArray(rewardNoMktAll)) rewardNoMktAll = Object.values(rewardNoMktAll).flat(); // รูปแบบเก่าแยกต่อบัญชี → รวม
+      const rewardNoMkt = new Set(rewardNoMktAll);
+      const saveRewardNoMkt = () => { try { fs.writeFileSync(rewardNoMktFile, JSON.stringify([...rewardNoMkt])); } catch {} };
       const liqSold = [];             // ของที่ขาย NPC เพื่อเปิดที่ (รายงานใน dashboard)
       const stashRows = () => {
         const buf = pushBuf();
@@ -1615,7 +1617,7 @@ export class ArenaClient {
             for (const d of good) {
               stop();
               if (dealsDone >= (opts.contacts.maxBarter ?? 5)) break;
-              if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) continue; // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
+              if (d.est && estDone >= (opts.contacts.maxEst ?? 1)) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เกินโควตาดีลราคาประเมินต่อรอบ`); continue; } // ดีลที่ราคาขายเป็นแค่ค่าประเมิน → จำกัดต่อรอบ
               const bal = money();
               if (d.matCost * 1.1 > bal) { this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เงินไม่พอ (ต้องใช้ ~${d.matCost}, มี ${bal})`); continue; }
               protectItems.clear();
@@ -1716,7 +1718,14 @@ export class ArenaClient {
               const gotQty = ex.items.reduce((s, x) => s + x.count, 0);
               r.contacts.bought.push({ item: d.item, paid: d.matCost, sellAt: d.sellAt, mktLow: d.mktLow, cname: cName(d.cid) + '(แลก)', qty: gotQty, unbound: true });
               this.log(`[contacts] แลกได้ ${itemLabel(d.item)} ×${gotQty}${dur ? ` (ทนทาน ${dur})` : ''} จาก ${cName(d.cid)} → ลงขายตลาด`);
-              keepPend.push(...await sellItems(ex.items, d.item, dur, d.matCost, true));
+              const held = await sellItems(ex.items, d.item, dur, d.matCost, true);
+              keepPend.push(...held);
+              if (held.length) { // ของรางวัลค้างขาย = ตลาดไม่รับ → นับมูลค่าที่ขายได้จริง (ราคา NPC) ไม่ใช่ราคาตลาด
+                const b = r.contacts.bought[r.contacts.bought.length - 1];
+                const hq = held.reduce((s, x) => s + (x.count || 1), 0);
+                b.sellAt = Math.round(((gotQty - hq) * d.sellAt + hq * vendorUnitPrice(npcT, d.item)) / gotQty);
+                b.held = hq;
+              }
             }
           }
           if (liqSold.length) {

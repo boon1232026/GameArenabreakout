@@ -17,8 +17,10 @@
 - NPC sell = `0x80000d4` by instId with `f2:2`. `0x8f40bb1` is a ping report, not a sale.
 - Market listing fee (`f8`) is based on npc table `f5` (base); order-book tick = ceil(base/50). See `listingFee` in `bot/arena.mjs`;
   the formula for price > base is a fit, so the sell code retries nearby values on `-80001`.
-- Bound/market-lock is per-INSTANCE (instId), never per type — barter rewards from Dick Winson are always
-  unbound and marketable. Rejected instIds persist in `bot/no-market-inst.json`. -81204/-89113 = bound,
+- Bound/market-lock is per-INSTANCE (instId), never per type. Most Dick Winson barter rewards are marketable,
+  but SOME OFFERS yield bound rewards (-81204/-89113 on the fresh reward) — bound-ness is a property of the
+  offer, not the account, so rejected reward types are shared globally in `bot/no-market-reward.json` and
+  deal eval prices them at NPC value. Rejected instIds persist in `bot/no-market-inst.json`. -81204/-89113 = bound,
   -89120 = wishlist-locked, -80001 = param error (not a level lock — everything sells from lv 3),
   -89122 = price over ceiling (halve and retry), -81206 = sell slots full (~8/account) → keep items pending.
 - Ammo (item 202xxx) needs >10 rounds per market listing; smaller stacks go to NPC. Meds/first-aid CAN list
