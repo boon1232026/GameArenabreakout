@@ -1235,9 +1235,9 @@ export class ArenaClient {
           const mPlan = mktFull ? null : st.planFreeSimple(w, h, mktValue);
           if (mPlan) {
             let mN = 0, mGot = 0, failed = 0;
-            const groups = new Map(); // ชนิด+dur เดียวกัน → ลิสติ้งเดียว (stack inst = กลุ่มตัวเอง)
+            const groups = new Map(); // ชนิด+dur=0 เดียวกัน → ลิสติ้งเดียว; มีทนทาน/stack → กลุ่มตัวเอง (รวม dur โดน -81204)
             for (const it of mPlan.sell) {
-              const k = (it.count > 1 || Math.floor(it.item / 1e6) === 202) ? `s${it.instanceId}` : `${it.item}:${it.dur || 0}`;
+              const k = (it.count > 1 || Math.floor(it.item / 1e6) === 202 || (it.dur || 0) > 0) ? `s${it.instanceId}` : `${it.item}:0`;
               if (!groups.has(k)) groups.set(k, []);
               groups.get(k).push(it);
             }
@@ -1582,10 +1582,12 @@ export class ArenaClient {
             const singles = items.filter((i) => i.count === 1 && !is202), stacks = items.filter((i) => i.count > 1 || is202);
             const total = items.reduce((s, i) => s + i.count, 0) || 1;
             // ชิ้นเดี่ยวชนิดเดียวกันรวม listing เดียว (เกมรองรับ เช่น 301020027 ×3) — ถ้ากลุ่มโดนปฏิเสธ (อาจมีชิ้นผูกปน) ค่อยลองทีละชิ้น
-            // แยกกลุ่มตาม dur จริงของชิ้น (slm.f6) — listing เดียวส่ง f7 ค่าเดียว รวมคนละ dur โดน -89101
+            // รวมได้เฉพาะชิ้น dur=0 — listing ส่ง dur ค่าเดียว ของมีทนทานรวมกลุ่มโดน -81204 แม้ dur เท่ากัน
+            // (พิสูจน์: 401050003 dur1 ×3 → -81204 แต่ ×1 ผ่านทุกชิ้น; 201050110 dur0 ×3 ผ่าน)
             const byDur = new Map();
             for (const i of singles) { const k = i.dur ?? dur; (byDur.get(k) || byDur.set(k, []).get(k)).push(i); }
-            const groups = [...byDur.values()].concat(stacks.map((s) => [s]));
+            const groups = [...byDur.entries()].flatMap(([k, arr]) => k ? arr.map((i) => [i]) : [arr])
+              .concat(stacks.map((s) => [s]));
             const failed = [];
             const instsLock = (arr) => arr.every((i) => noMktInst.has(String(i.instanceId)));
             for (const g of groups) {
