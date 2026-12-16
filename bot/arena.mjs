@@ -266,15 +266,19 @@ function marketSellPayload(instances, item, price, dur = 0, ref = 0, fee = undef
 //     f5?{ f1{f1:instId, f2:0, f3:1, f4{f1:col,f2:row}, f5:0} } }   ← optional position ref
 // res: f2{ f2{f2:price, f3:2, f10:orderId, f11:itemId, f12:expiryTs, f13:koen, f14:qty, f15:qty} }
 // หมายเหตุ: f8 = ค่าลงขาย ≈ max(8, round(มูลค่า/32)+1) (ขาย 30@22 → f8=22, ขาย@552×2 → f8=36)
-function marketSellStackPayload(instanceId, item, qty, price, stackQty = qty, stackIdx = 1, dur = 0, ref = 0, fee = undefined, src = 0) {
+function marketSellStackPayload(instanceId, item, qty, price, stackQty = qty, stackIdx = 1, dur = 0, ref = 0, fee = undefined, pos = undefined) {
   const spec = Wire.blob(3, Wire.concat(
     Wire.integer(2, qty), Wire.integer(3, price), Wire.integer(4, MARKET_KIND),
     Wire.integer(6, 1), Wire.integer(7, dur), Wire.integer(8, fee ?? marketFee(ref || price, qty)),
     Wire.integer(1, item),
     Wire.blob(5, Wire.concat(Wire.integer(2, 0), Wire.integer(3, qty), Wire.integer(1, 0))))); // f5.f2 = 0 (stack marker) ตาม pcap s=162 — ใส่ instId จะโดน -80001
   const parts = [Wire.integer(2, 0), spec, Wire.integer(1, instanceId)];
-  // pcap s=162 มี f6{ f3:itemType, f4:qty, f1:instId } = "แหล่งที่มาของกอง" (กระสุนในแม็ก = แม็ก; กองบนกริด = ตัวกองเอง)
-  if (src) parts.push(Wire.blob(6, Wire.concat(Wire.integer(3, item), Wire.integer(4, src), Wire.integer(1, instanceId))));
+  // กองอิสระบนกริดคลังต้องส่ง f5{f1{instId, 0, 1, f4{col,row}, 0}} = พิกัดต้นทางของกอง ตาม pcap s=151 — ไม่ส่งจะโดน -80001
+  // (pcap s=162 มี f6{ f3:ชนิดคอนเทนเนอร์, f4:1, f1:instId } = กรณีกระสุนอยู่ในแม็ก — เราขายเฉพาะกองบนกริด)
+  if (pos) parts.push(Wire.blob(5, Wire.blob(1, Wire.concat(
+    Wire.integer(1, instanceId), Wire.integer(2, 0), Wire.integer(3, 1),
+    Wire.blob(4, Wire.concat(Wire.integer(1, pos.c), Wire.integer(2, pos.r))),
+    Wire.integer(5, 0)))));
   return Wire.blob(1, Wire.concat(...parts));
 }
 
@@ -1147,17 +1151,17 @@ export class ArenaClient {
         const isStack = it.count > 1 || Math.floor(it.item / 1e6) === 202; // กระสุน (202xxx) ต้องใช้ SELL_STACK แม้เหลือ 1 นัด — MARKET_SELL จะโดน -89112
         for (let cut = 0; cut < 3; cut++) { // -89122 = ราคาเกินเพดาน → ลดราคาครึ่งหนึ่งแล้วลองใหม่
           const fee0 = listingFee(base, px, it.count);
-          // รูปแบบ payload ของ SELL_STACK (ลองตามลำดับจนกว่าเซิร์ฟเวอร์จะรับ — pcap s=162 มี f6 แหล่งที่มา)
-          const stackPl = (src) => marketSellStackPayload(it.instanceId, it.item, it.count, px, it.count, 1, 0, 0, fee, src);
+          // รูปแบบ payload ของ SELL_STACK (pcap s=151: กองบนกริดต้องส่ง f5 พิกัด col/row — ไม่ส่งโดน -80001)
+          const pos = it.col !== undefined ? { c: it.col, r: it.row } : undefined;
+          const stackPl = (p) => marketSellStackPayload(it.instanceId, it.item, it.count, px, it.count, 1, 0, 0, fee, p);
           fee = fee0;
           for (const dlt of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
             fee = Math.max(1, fee0 + dlt);
             try {
               checkSellRes(isStack
-                ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(1)) // f6{f3:item, f4:1, f1:inst} ตาม pcap s=162
+                ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(pos))
                 : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload([{ instanceId: it.instanceId, count: it.count }], it.item, px, 0, 0, fee)));
-              if (!isStack && noMktIds.delete(it.item)) { saveNoMkt(); this.log(`[stash] ${itemLabel(it.item)} ขายได้จริง — ลบออกจาก blacklist ตลาด`); }
-              if (isStack) this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (f6 f4=1)`);
+              if (isStack) this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (f5 พิกัด ${pos ? `${pos.c},${pos.r}` : 'ไม่มี'})`);
               if (noMktIds.delete(it.item)) { saveNoMkt(); this.log(`[stash] ${itemLabel(it.item)} ขายได้จริง — ลบออกจาก blacklist ตลาด`); } // blacklist พลาด → แก้ตัวเอง
               return { paid: px * it.count, err: '' };
             } catch (e) {
@@ -1167,11 +1171,11 @@ export class ArenaClient {
               if (lastCode !== -80001) break; // ลงไม่ได้ (-81204 ของผูก / ช่องขายเต็ม -81206 / -89120 ล็อก / -89122 ราคาเกินเพดาน) → ขาย NPC ต่อ
             }
           }
-          // -80001 ทุก fee → อาจเป็นเพราะ f6 ผิด — ลองแบบไม่มี f6 และ f4=qty
-          if (isStack && lastCode === -80001) for (const src of [0, it.count]) {
+          // -80001 ทุก fee → พิกัดโมเดลอาจคลาด — ลองครั้งสุดท้ายแบบไม่ส่ง f5
+          if (isStack && lastCode === -80001 && pos) {
             try {
-              checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(src)));
-              this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (f6 ${src ? 'f4=qty' : 'ไม่มี'})`);
+              checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(undefined)));
+              this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (ไม่มี f5)`);
               if (noMktIds.delete(it.item)) { saveNoMkt(); this.log(`[stash] ${itemLabel(it.item)} ขายได้จริง — ลบออกจาก blacklist ตลาด`); }
               return { paid: px * it.count, err: '' };
             } catch (e) { if (e.stopped) throw e; lastErr = e.message; lastCode = Number(e.code); }
@@ -1439,13 +1443,15 @@ export class ArenaClient {
               }
               lastCode = 0;
               const stack = insts.length === 1 && (insts[0].count > 1 || Math.floor(item / 1e6) === 202); // กระสุน (202xxx) ต้อง SELL_STACK แม้เหลือ 1 นัด
-              const stackPl = (src, fee) => marketSellStackPayload(insts[0].instanceId, item, qty, px, qty, 1, dur, 0, fee, src);
+              const lv = syncStash().live.get(String(insts[0].instanceId)); // กองบนกริดต้องส่ง f5 พิกัด col/row ตาม pcap s=151
+              const pos0 = insts[0].col !== undefined ? { c: insts[0].col, r: insts[0].row } : (lv && lv.col !== undefined ? { c: lv.col, r: lv.row } : undefined);
+              const stackPl = (p, fee) => marketSellStackPayload(insts[0].instanceId, item, qty, px, qty, 1, dur, 0, fee, p);
               for (const dlt of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
                 stop();
                 const fee = Math.max(1, fee0 + dlt);
                 try {
                   checkSellRes(stack
-                    ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(1, fee)) // f6{f3:item, f4:1, f1:inst} ตาม pcap s=162
+                    ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(pos0, fee))
                     : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload(insts, item, px, dur, 0, fee)));
                   for (const i of insts) syncStash().remove(i.instanceId);
                   if (rewardNoMkt.delete(item)) saveRewardNoMkt(); // ขายได้จริง → ชนิดนี้ไม่ผูกแล้ว แก้ตัวเอง
@@ -1467,15 +1473,15 @@ export class ArenaClient {
                   if (lastCode !== -80001) break; // -80001 = ค่าพารามิเตอร์ไม่ตรง (น่าจะค่าลงขาย) → ลองค่าใกล้เคียง
                 }
               }
-              // -80001 ทุก fee → อาจเป็น f6 ผิด — ลองแบบไม่มี f6 และ f4=qty เหมือนเส้นทางเคลียร์คลัง
-              if (stack && lastCode === -80001) for (const src of [0, qty]) {
+              // -80001 ทุก fee → พิกัดโมเดลอาจคลาด — ลองครั้งสุดท้ายแบบไม่ส่ง f5
+              if (stack && lastCode === -80001 && pos0) {
                 try {
                   const fee = fee0;
-                  checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(src, fee)));
+                  checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(undefined, fee)));
                   for (const i of insts) syncStash().remove(i.instanceId);
                   if (rewardNoMkt.delete(item)) saveRewardNoMkt();
                   r.contacts.sold.push({ item, price: px, qty, via: 'market', cost });
-                  this.log(`[sell] ลงตลาด ${item} ×${qty} @${px} (f6 ${src ? 'f4=qty' : 'ไม่มี'}, ค่าลงขาย ${fee}) ทุน ${cost} → คาดกำไร ~${Math.floor(px * qty * 0.93) - fee - cost}`);
+                  this.log(`[sell] ลงตลาด ${item} ×${qty} @${px} (ไม่มี f5, ค่าลงขาย ${fee}) ทุน ${cost} → คาดกำไร ~${Math.floor(px * qty * 0.93) - fee - cost}`);
                   try { fs.appendFileSync('bot/fee-log.jsonl', JSON.stringify({ item, px, qty, dur, base, tick, fee, fee0 }) + '\n'); } catch {}
                   return true;
                 } catch (e) { if (e.stopped) throw e; lastErr = e.message; lastCode = Number(e.code); }
@@ -1866,7 +1872,7 @@ export class ArenaClient {
             try {
               if (st.count > 1) {
                 checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK,
-                  marketSellStackPayload(st.instanceId, st.item, st.count, price, st.count, 1, st.dur || 0, refS || 0)));
+                  marketSellStackPayload(st.instanceId, st.item, st.count, price, st.count, 1, st.dur || 0, refS || 0, st.col !== undefined ? { c: st.col, r: st.row } : undefined)));
               } else {
                 checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL,
                   marketSellPayload([st], st.item, price, st.dur || 0, refS || 0)));
@@ -2015,7 +2021,7 @@ export class ArenaClient {
                 const n = Math.min(st.count, remaining);
                 idx++;
                 checkSellRes(await this.requestWithReconnect(CMD.MARKET_SELL_STACK,
-                  marketSellStackPayload(st.instanceId, Number(rule.item), n, rule.price, st.count, idx, st.dur || 0, this._npcTable?.get(Number(rule.item))?.ref || 0)));
+                  marketSellStackPayload(st.instanceId, Number(rule.item), n, rule.price, st.count, idx, st.dur || 0, this._npcTable?.get(Number(rule.item))?.ref || 0, st.col !== undefined ? { c: st.col, r: st.row } : undefined)));
                 remaining -= n; listed += n;
                 this.log(`[market] listed ${n}x item=${itemLabel(rule.item)} @${rule.price}`);
               }

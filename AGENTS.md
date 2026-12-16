@@ -17,6 +17,9 @@
 - NPC sell = `0x80000d4` by instId with `f2:2`. `0x8f40bb1` is a ping report, not a sale.
 - Market listing fee (`f8`) is based on npc table `f5` (base); order-book tick = ceil(base/50). See `listingFee` in `bot/arena.mjs`;
   the formula for price > base is a fit, so the sell code retries nearby values on `-80001`.
+- `0x8f20040` SELL_STACK for a loose stack on the stash grid requires `f1.f5{f1{instId, 0, 1, f4{col,row}, 0}}`
+  = the stack's grid anchor (pcap s=151). Without it → `-80001` on every fee. `f1.f6{containerType,1,instId}`
+  is only for stacks inside a container, e.g. ammo loaded in a magazine (pcap s=162).
 - Bound/market-lock is per-INSTANCE (instId), never per type. Most Dick Winson barter rewards are marketable,
   but SOME OFFERS yield bound rewards (-81204/-89113 on the fresh reward) — bound-ness is a property of the
   offer, not the account, so rejected reward types are shared globally in `bot/no-market-reward.json` and
