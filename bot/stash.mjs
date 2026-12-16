@@ -88,7 +88,7 @@ export class Stash {
   add(x, exact, w, h) {
     const id = String(x.instanceId);
     const cap = exact ? [w, h] : sizeCap(x.item, this.groupOf(x.item)).slice(0, 2);
-    this.live.set(id, { item: x.item, instanceId: x.instanceId, count: x.count || 1, col: x.col, row: x.row, cap, exact: !!exact });
+    this.live.set(id, { item: x.item, instanceId: x.instanceId, count: x.count || 1, col: x.col, row: x.row, dur: x.dur || 0, cap, exact: !!exact });
     this.anchors.set(key(x.col, x.row), id);
     this.dirty = true;
   }

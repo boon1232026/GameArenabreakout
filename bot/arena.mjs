@@ -587,7 +587,7 @@ function decodePushItems(buf) {
       item: Number(Wire.number(idf, 1)), instanceId: Wire.number(idf, 2),
       count: Number(Wire.number(idf, 3, 1n)),
       op: Number(entry.find((t) => t.number === 2)?.value ?? 0n),
-      dur: Number(Wire.number(entry, 7, 0n) || Wire.number(entry, 6, 0n)),
+      dur: Number(Wire.number(slf, 6, 0n)), maxDur: Number(Wire.number(slf, 7, 0n)), // durability จริงอยู่ใน slot meta f6/f7 (เกราะ 500/500, medkit 31/120) — อ่าน it.f7 ได้ 0 เสมอ
       container: Wire.number(slf, 1), slot: Number(Wire.number(slf, 2)),
       col: gf.length ? Number(Wire.number(gf, 1)) : undefined,
       row: gf.length ? Number(Wire.number(gf, 2)) : undefined,
@@ -618,7 +618,7 @@ function decodeInventory(buf) {
       container: Wire.number(slf, 1), slot: Number(Wire.number(slf, 2)),
       col: gf.length ? Number(Wire.number(gf, 1)) : undefined,
       row: gf.length ? Number(Wire.number(gf, 2)) : undefined,
-      dur: Number(Wire.number(it, 7, 0n) || Wire.number(it, 6, 0n)), // durability ของชิ้น (เกราะ 120/ของทั่วไป 0)
+      dur: Number(Wire.number(slf, 6, 0n)), maxDur: Number(Wire.number(slf, 7, 0n)), // durability จริงอยู่ใน slot meta f6/f7 (เกราะ 500/500, medkit 31/120) — อ่าน it.f7 ได้ 0 เสมอ
     });
   }
   return items;
@@ -1124,7 +1124,7 @@ export class ArenaClient {
         if (pendingItems.size) this.log(`[market] รายการอยากซื้อ ${pendingItems.size} item — ขายไม่ได้จนกว่าจะเอาออกจากลิสต์`);
       } catch {}
       const liqValue = (it) => {
-        if (it.item === MARKET_KIND || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || heldInst.has(String(it.instanceId))) return null;
+        if (it.item === MARKET_KIND || it.item === 403050005 || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || heldInst.has(String(it.instanceId))) return null;
         // ตารางราคาสายข่าวเป็นตัวตัดสิน — มีราคารับซื้อ = ขายได้ (ชิ้นส่วนปืน/เกราะก็ขายสายข่าวได้)
         const v = vendorUnitPrice(npcTab, it.item) * it.count;
         if (v > 0) return v;
@@ -1134,7 +1134,7 @@ export class ArenaClient {
       };
       // ของขวางสำหรับแผน "ลงตลาด" — ได้ทุกหมวดที่ตลาดรับ (เกราะ/ปืน/ชิ้นส่วนด้วย) ยกเว้นยา ของล็อก ของผูก ของที่เคยโดนปฏิเสธ
       const mktValue = (it) => {
-        if (it.item === MARKET_KIND || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || noMktInst.has(String(it.instanceId)) || mktSkip.has(String(it.instanceId)) || noMktIds.has(it.item)) return null;
+        if (it.item === MARKET_KIND || it.item === 403050005 || protectItems.has(it.item) || pendingItems.has(it.item) || unsellable.has(String(it.instanceId)) || noMktInst.has(String(it.instanceId)) || mktSkip.has(String(it.instanceId)) || noMktIds.has(it.item)) return null;
         return vendorUnitPrice(npcTab, it.item) * it.count || 1;
       };
       // เคลียร์ที่ด้วยการลงขายตลาด — ของถูกหักออกจากคลังทันที (เงินมาทางเมลทีหลัง) จึงได้ช่องว่างจริง
@@ -1161,14 +1161,14 @@ export class ArenaClient {
           const fee0 = listingFee(base, px, it.count);
           // รูปแบบ payload ของ SELL_STACK (pcap s=151: กองบนกริดต้องส่ง f5 พิกัด col/row — ไม่ส่งโดน -80001)
           const pos = it.col !== undefined ? { c: it.col, r: it.row } : undefined;
-          const stackPl = (p) => marketSellStackPayload(it.instanceId, it.item, it.count, px, it.count, 1, 0, 0, fee, p);
+          const stackPl = (p) => marketSellStackPayload(it.instanceId, it.item, it.count, px, it.count, 1, it.dur || 0, 0, fee, p);
           fee = fee0;
           for (const dlt of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
             fee = Math.max(1, fee0 + dlt);
             try {
               checkSellRes(isStack
                 ? await this.requestWithReconnect(CMD.MARKET_SELL_STACK, stackPl(pos))
-                : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload([{ instanceId: it.instanceId, count: it.count }], it.item, px, 0, 0, fee)));
+                : await this.requestWithReconnect(CMD.MARKET_SELL, marketSellPayload([{ instanceId: it.instanceId, count: it.count }], it.item, px, it.dur || 0, 0, fee)));
               if (isStack) this.log(`[stash] ลงตลาด ${itemLabel(it.item)}×${it.count} @${px} สำเร็จ (f5 พิกัด ${pos ? `${pos.c},${pos.r}` : 'ไม่มี'})`);
               if (noMktIds.delete(it.item)) { saveNoMkt(); this.log(`[stash] ${itemLabel(it.item)} ขายได้จริง — ลบออกจาก blacklist ตลาด`); } // blacklist พลาด → แก้ตัวเอง
               return { paid: px * it.count, err: '' };
@@ -1422,6 +1422,7 @@ export class ArenaClient {
 
           // ลงขายตลาดแบบเกมจริง: MARKET_BOOK(item,dur) → ราคาถูกสุด −1 → MARKET_SELL (dur + ค่าลงขาย)
           const sellOnMarket = async (insts, item, dur, cost, fromBarter = false) => {
+            dur = insts[0]?.dur ?? dur; // dur จริงของชิ้น (slm.f6) สำคัญกว่าค่าประเภท — ส่งผิดโดน -89101, ขายรวมหลาย dur ต้องแยกกลุ่ม (caller)
             const qty = insts.reduce((s, i) => s + i.count, 0);
             let px = 0, tick = 0;
             try {
@@ -1518,7 +1519,10 @@ export class ArenaClient {
             const singles = items.filter((i) => i.count === 1 && !is202), stacks = items.filter((i) => i.count > 1 || is202);
             const total = items.reduce((s, i) => s + i.count, 0) || 1;
             // ชิ้นเดี่ยวชนิดเดียวกันรวม listing เดียว (เกมรองรับ เช่น 301020027 ×3) — ถ้ากลุ่มโดนปฏิเสธ (อาจมีชิ้นผูกปน) ค่อยลองทีละชิ้น
-            const groups = (singles.length ? [singles] : []).concat(stacks.map((s) => [s]));
+            // แยกกลุ่มตาม dur จริงของชิ้น (slm.f6) — listing เดียวส่ง f7 ค่าเดียว รวมคนละ dur โดน -89101
+            const byDur = new Map();
+            for (const i of singles) { const k = i.dur ?? dur; (byDur.get(k) || byDur.set(k, []).get(k)).push(i); }
+            const groups = [...byDur.values()].concat(stacks.map((s) => [s]));
             const failed = [];
             const instsLock = (arr) => arr.every((i) => noMktInst.has(String(i.instanceId)));
             for (const g of groups) {
@@ -1552,7 +1556,7 @@ export class ArenaClient {
             if (!live || live.item !== e.item) continue;
             const k = `${e.item}:${e.dur || 0}`;
             const g = pendGroups.get(k) || { item: e.item, dur: e.dur || 0, insts: [], cost: 0, barter: false };
-            g.insts.push({ instanceId: live.instanceId, count: live.count });
+            g.insts.push({ instanceId: live.instanceId, count: live.count, dur: live.dur ?? e.dur });
             g.cost += e.cost || 0; g.barter = g.barter || !!e.barter;
             pendGroups.set(k, g);
           }
@@ -1607,8 +1611,8 @@ export class ArenaClient {
               if (!ok || matCost <= 0) continue;
               const npc = npcT.get(b.item) || {};
               const low = levelsOf(b.item)[0]?.price || 0;
-              const rNoMkt = rewardNoMkt.has(b.item); // ของแลกชนิดนี้เคยโดนตลาดปฏิเสธบนบัญชีนี้ → ขายได้แค่ NPC
-              const unit = rNoMkt ? vendorUnitPrice(npcT, b.item) : (low ? low - cUnder : Math.floor((npc.mid || npc.ref || 0) * 0.9)); // ไม่มีราคาสด → ประเมินจากราคากลาง (est)
+              const rNoMkt = rewardNoMkt.has(b.item); // ของแลกชนิดนี้เคยโดนตลาดปฏิเสธ (-81204) = ผูก → ขายไม่ได้เลยทั้งตลาดและ NPC (พิสูจน์: NPC ตอบ 0) → มูลค่า 0
+              const unit = rNoMkt ? 0 : (low ? low - cUnder : Math.floor((npc.mid || npc.ref || 0) * 0.9)); // ไม่มีราคาสด → ประเมินจากราคากลาง (est)
               if (unit <= 0) continue;
               const net = rNoMkt ? unit * b.itemQty : Math.floor(unit * b.itemQty * 0.93) - listingFee(npc.vendor || 0, unit, b.itemQty);
               const profit = net - matCost;
