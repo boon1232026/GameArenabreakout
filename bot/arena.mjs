@@ -1623,7 +1623,9 @@ export class ArenaClient {
                 if (rep && (rewardNoMkt.has(d.item) || mktFull)) break; // ของรางวัลผูก / ช่องขายเต็ม → อย่าตุนเพิ่ม
                 const bal = money();
                 if (d.matCost * 1.1 > bal) {
-                  if (!rep) this.log(`[contacts] ข้าม ${itemLabel(d.item)}: เงินไม่พอ (ต้องใช้ ~${d.matCost}, มี ${bal})`);
+                  this.log(rep
+                    ? `[contacts] ${itemLabel(d.item)}: หยุดแลกหลัง ${rep} ครั้ง — เงินเหลือ ${bal} ไม่พอรอบต่อไป`
+                    : `[contacts] ข้าม ${itemLabel(d.item)}: เงินไม่พอ (ต้องใช้ ~${d.matCost}, มี ${bal})`);
                   break;
                 }
                 protectItems.clear();
